@@ -12,7 +12,7 @@
         public const int Major = 1;
 
         // Minor version number - increment for new features
-        public const int Minor = 0;
+        public const int Minor = 1;
 
         // Patch version number - increment for bug fixes
         public const int Patch = 0;
@@ -22,7 +22,7 @@
         /// <summary>
         /// Compile-time constant version string for use in attributes (e.g. "1.0.0")
         /// </summary>
-        public const string VERSION_STRING = "1.0.0";
+        public const string VERSION_STRING = "1.1.0";
         // ================================================
 
         /// <summary>

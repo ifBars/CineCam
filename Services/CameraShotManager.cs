@@ -1,4 +1,6 @@
 using CineCam.Models;
+using CineCam.Models.Playback;
+using CineCam.Services.Playback;
 using MelonLoader.Utils;
 using Newtonsoft.Json;
 using System;
@@ -17,12 +19,18 @@ namespace CineCam.Services
         private static readonly string SequencesSavePath = Path.Combine(MelonEnvironment.UserDataDirectory, "CineCam", "Sequences"); // New path for sequences
         private static List<CameraShot> _cameraShots = new List<CameraShot>();
         private static List<CameraSequence> _cameraSequences = new List<CameraSequence>(); // New list for sequences
+        private static bool _initialized;
 
         /// <summary>
         /// Initializes the shot and sequence manager
         /// </summary>
         public static void Initialize()
         {
+            if (_initialized)
+            {
+                return;
+            }
+
             // Create directory for shots if it doesn't exist
             if (!Directory.Exists(ShotsSavePath))
             {
@@ -39,6 +47,7 @@ namespace CineCam.Services
 
             LoadAllShots();
             LoadAllSequences(); // Load sequences on initialization
+            _initialized = true;
         }
 
         /// <summary>
@@ -225,6 +234,24 @@ namespace CineCam.Services
         public static List<CameraSequence> GetAllSequences()
         {
             return new List<CameraSequence>(_cameraSequences); // Return a copy
+        }
+
+        public static CineTimelineDocument ImportAllShotsAsTimeline(string timelineName = "Imported Shots")
+        {
+            var importer = new LegacyShotSequenceImporter();
+            return importer.ImportShots(timelineName, GetAllShots());
+        }
+
+        public static CineTimelineDocument ImportSequenceAsTimeline(string sequenceName)
+        {
+            CameraSequence sequence = GetSequence(sequenceName);
+            if (sequence == null)
+            {
+                return null;
+            }
+
+            var importer = new LegacyShotSequenceImporter();
+            return importer.ImportSequence(sequence, GetAllShots());
         }
     }
 }

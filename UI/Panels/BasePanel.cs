@@ -17,6 +17,7 @@ namespace CineCam.UI
 
         // Default panel size if none is specified
         private static readonly Vector2 DEFAULT_PANEL_SIZE = new Vector2(100, 50);
+        private static readonly Vector2 MIN_PANEL_SIZE = new Vector2(320, 220);
 
         // Panel position and size
         protected Vector2 _panelPosition = Vector2.zero;
@@ -107,8 +108,31 @@ namespace CineCam.UI
             contentRect.offsetMin = new Vector2(10, 10);
             contentRect.offsetMax = new Vector2(-10, -40); // Leave space for title bar
 
+            CreateResizeHandle();
+
             // Initialize with hidden state
             _panelObject.SetActive(false);
+        }
+
+        private void CreateResizeHandle()
+        {
+            GameObject resizeHandle = new GameObject("ResizeHandle");
+            resizeHandle.transform.SetParent(_panelObject.transform, false);
+
+            RectTransform resizeRect = resizeHandle.AddComponent<RectTransform>();
+            resizeRect.anchorMin = new Vector2(1f, 0f);
+            resizeRect.anchorMax = new Vector2(1f, 0f);
+            resizeRect.pivot = new Vector2(1f, 0f);
+            resizeRect.sizeDelta = new Vector2(22f, 22f);
+            resizeRect.anchoredPosition = new Vector2(-3f, 3f);
+
+            Image resizeImage = resizeHandle.AddComponent<Image>();
+            resizeImage.color = new Color(0.36f, 0.54f, 0.68f, 0.75f);
+
+            if (_panelRect != null && _canvas != null)
+            {
+                UnifiedResizeHandler.InitializeResizing(resizeHandle, this, _panelRect, _canvas);
+            }
         }
 
         protected virtual void CreateTitleBar()
@@ -221,8 +245,11 @@ namespace CineCam.UI
         public virtual void ResizePanel(Vector2 newSize)
         {
             if (_panelRect == null) return;
-            _panelSize = newSize;
-            _panelRect.sizeDelta = newSize;
+            Vector2 clampedSize = new Vector2(
+                Mathf.Max(MIN_PANEL_SIZE.x, newSize.x),
+                Mathf.Max(MIN_PANEL_SIZE.y, newSize.y));
+            _panelSize = clampedSize;
+            _panelRect.sizeDelta = clampedSize;
         }
 
         // Method to set a new position for the panel

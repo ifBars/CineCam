@@ -129,7 +129,7 @@ namespace CineCam.UI
                 RectTransform panelContainerRect = panelContainer.AddComponent<RectTransform>();
                 panelContainerRect.anchorMin = new Vector2(0, 0);
                 panelContainerRect.anchorMax = new Vector2(1, 1);
-                panelContainerRect.offsetMin = new Vector2(0, 0);
+                panelContainerRect.offsetMin = Vector2.zero;
                 panelContainerRect.offsetMax = new Vector2(0, -40);
 
                 InitializePanels(panelContainer, loggerInstance);
@@ -140,6 +140,7 @@ namespace CineCam.UI
                 {
                     _toolbar.AddPanelButton(panelName, panelName);
                 }
+                _toolbar.AddPanelButton("ReplayEditor", "Replay Editor (Coming Soon)", true);
 
                 LoadUIState();
 
@@ -264,6 +265,14 @@ namespace CineCam.UI
             // The ShowUI setter handles the firstOpen logic for the Help panel.
         }
 
+        public void HideAllPanels()
+        {
+            foreach (var panelName in _panels.Keys.ToList())
+            {
+                TogglePanelVisibility(panelName, false);
+            }
+        }
+
         public void UpdateCameraStatus(CinematicCameraManager cameraManager, MelonLoader.MelonLogger.Instance loggerInstance)
         {
             if (_panels == null || _panels.Count == 0) return;
@@ -273,6 +282,7 @@ namespace CineCam.UI
                 try { panel.UpdateCameraStatus(cameraManager); }
                 catch (Exception ex) { loggerInstance.Error($"Error updating panel camera status: {ex.Message}"); }
             }
+
         }
 
         private void SaveUIStateInternal()
@@ -308,6 +318,11 @@ namespace CineCam.UI
                 {
                     // Set panel position - convert from SerializableVector2 to Vector2
                     panel.SetPosition(panelState.Position.ToVector2());
+
+                    if (panelState.Size != null)
+                    {
+                        panel.ResizePanel(panelState.Size.ToVector2());
+                    }
 
                     // Set panel visibility
                     panel.SetVisible(panelState.IsVisible);

@@ -158,11 +158,16 @@ namespace CineCam.UI
 
             Button saveButton = saveButtonObj.AddComponent<Button>();
             saveButton.targetGraphic = saveButtonImage;
+            saveButton.transition = Selectable.Transition.ColorTint;
 
             ColorBlock colors = saveButton.colors;
             colors.normalColor = new Color(0.2f, 0.6f, 0.2f);
             colors.highlightedColor = new Color(0.3f, 0.7f, 0.3f);
             colors.pressedColor = new Color(0.1f, 0.5f, 0.1f);
+            colors.selectedColor = new Color(0.28f, 0.68f, 0.28f);
+            colors.disabledColor = new Color(0.12f, 0.18f, 0.12f, 0.7f);
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.08f;
             saveButton.colors = colors;
 
             GameObject saveTextObj = new GameObject("Text");

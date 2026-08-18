@@ -606,12 +606,6 @@ namespace CineCam.Patches
             // Emit noise from avatar position (not camera)
             NoiseUtility.EmitNoise(avatarPosition, ENoiseType.Gunshot, 25f, Player.Local.gameObject);
 
-            // Apply visual state
-            if (Player.Local.CurrentProperty == null)
-            {
-                Player.Local.VisualState.ApplyState("shooting", PlayerVisualState.EVisualState.DischargingWeapon, 4f);
-            }
-
             // Perform raycast from avatar position
             RaycastHit[] array = Physics.SphereCastAll(position, weapon.RayRadius, forward, weapon.Range, NetworkSingleton<CombatManager>.Instance.RangedWeaponLayerMask);
             Array.Sort(array, (RaycastHit a, RaycastHit b) => a.distance.CompareTo(b.distance));
@@ -620,14 +614,17 @@ namespace CineCam.Patches
             foreach (RaycastHit hit in array)
             {
                 IDamageable componentInParent = hit.collider.GetComponentInParent<IDamageable>();
-                if (componentInParent == null || componentInParent != Player.Local)
+                Player hitPlayer = hit.collider.GetComponentInParent<Player>();
+                if (hitPlayer == Player.Local)
                 {
-                    if (componentInParent != null)
-                    {
-                        Impact impact = new Impact(hit, hit.point, forward, weapon.ImpactForce, weapon.Damage, EImpactType.Bullet, Player.Local, UnityEngine.Random.Range(int.MinValue, int.MaxValue));
-                        componentInParent.SendImpact(impact);
-                        Singleton<FXManager>.Instance.CreateImpactFX(impact);
-                    }
+                    continue;
+                }
+
+                if (componentInParent != null)
+                {
+                    Impact impact = new Impact(hit.point, forward, weapon.ImpactForce, weapon.Damage, EImpactType.Bullet, Player.Local.NetworkObject, UnityEngine.Random.Range(int.MinValue, int.MaxValue));
+                    componentInParent.SendImpact(impact);
+                    Singleton<FXManager>.Instance.CreateImpactFX(impact, componentInParent);
                     break;
                 }
             }
@@ -695,6 +692,17 @@ namespace CineCam.Patches
                 CinematicViewmodelManager.OnCinematicModeChanged(currentState);
                 lastCinematicState = currentState;
             }
+        }
+
+        public static void ForceInactive()
+        {
+            if (!lastCinematicState)
+            {
+                return;
+            }
+
+            CinematicViewmodelManager.OnCinematicModeChanged(false);
+            lastCinematicState = false;
         }
     }
 }

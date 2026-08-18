@@ -4,13 +4,13 @@ using CineCam.Services;
 using CineCam.UI.Components;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using MelonLoader.Utils;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
 #if IL2CPP
 using Il2CppInterop.Runtime;
-using UnityEngine.Events;
 #endif
 
 namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
@@ -19,10 +19,12 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
     {
         private InputField _shotNameInput;
         private Button _saveShotButton;
+        private Button _replayAllShotsButton;
         private GameObject _shotListScrollView; // Placeholder for the shot list
         private GameObject _shotListContent; // Content area for scroll view
 
         private CameraShot _selectedShot;
+        private readonly Dictionary<string, Button> _shotItemButtons = new Dictionary<string, Button>();
 
         public ShotPanel(GameObject parent) : base(parent, "Shots", new Vector2(500, 600))
         {
@@ -52,8 +54,8 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
             GameObject saveSection = new GameObject("SaveShotSection");
             saveSection.transform.SetParent(contentArea.transform, false);
             LayoutElement saveSectionLayoutElement = saveSection.AddComponent<LayoutElement>();
-            saveSectionLayoutElement.minHeight = 100;
-            saveSectionLayoutElement.preferredHeight = 100;
+            saveSectionLayoutElement.minHeight = 140;
+            saveSectionLayoutElement.preferredHeight = 140;
             saveSectionLayoutElement.flexibleHeight = 0;
 
 
@@ -73,11 +75,20 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
 
 
             // Save Shot Button
-            _saveShotButton = UIControls.CreateButton(saveSection, "Save Current Shot", "SaveShotButton", SaveCurrentShot);
+            _saveShotButton = UIControls.CreateButton(saveSection, "Save Current Shot", "SaveShotButton", SaveCurrentShot, UIButtonStyle.Primary);
             LayoutElement buttonLayout = _saveShotButton.gameObject.GetComponent<LayoutElement>() ?? _saveShotButton.gameObject.AddComponent<LayoutElement>();
             buttonLayout.minHeight = 40; // Taller button
             buttonLayout.preferredHeight = 40;
 
+            GameObject shotActionRow = new GameObject("ShotActionRow");
+            shotActionRow.transform.SetParent(saveSection.transform, false);
+            UIControls.SetLayout(shotActionRow, height: UIControls.StandardControlHeight);
+            UIControls.AddHorizontalLayout(shotActionRow, 8f, TextAnchor.MiddleCenter, true);
+
+            _replayAllShotsButton = UIControls.CreateButton(shotActionRow, "Replay Editor - Coming Soon", "ReplayEditorComingSoonButton", () => { }, UIButtonStyle.Subtle);
+            LayoutElement replayButtonLayout = _replayAllShotsButton.gameObject.GetComponent<LayoutElement>() ?? _replayAllShotsButton.gameObject.AddComponent<LayoutElement>();
+            replayButtonLayout.flexibleWidth = 1;
+            _replayAllShotsButton.interactable = false;
 
             // --- Shot List Section ---
             GameObject listSection = new GameObject("ShotListSection");
@@ -183,9 +194,9 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
 
             // The actual saving logic (taking screenshot, creating CameraShot) should be in CinematicCameraManager
             // This panel just triggers it.
-            var screenShotDir = MelonEnvironment.UserDataDirectory + "CineCam/Screenshots";
+            var screenShotDir = Path.Combine(MelonEnvironment.UserDataDirectory, "CineCam", "Screenshots");
             if (!Directory.Exists(screenShotDir)) Directory.CreateDirectory(screenShotDir);
-            Core.Instance.CameraManager.SaveShotWithNameAndOptionalScreenshot(shotName, screenShotDir); // Pass null for screenshot path for now
+            Core.Instance.CameraManager.SaveShotWithNameAndOptionalScreenshot(shotName, null);
 
             _shotNameInput.text = ""; // Clear input field
             RefreshShotList();
@@ -194,6 +205,7 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
         private void RefreshShotList()
         {
             if (_shotListContent == null) return;
+            _shotItemButtons.Clear();
 
             // Clear existing shot items
 #if IL2CPP
@@ -243,14 +255,12 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
 
 
             Image bgImage = itemGO.AddComponent<Image>();
-            bgImage.color = new Color(0.2f, 0.2f, 0.2f, 0.8f); // Darker background for items
+            bgImage.color = new Color(0.16f, 0.16f, 0.16f, 0.92f);
 
             Button itemButton = itemGO.AddComponent<Button>();
             itemButton.targetGraphic = bgImage;
-            ColorBlock cb = itemButton.colors;
-            cb.highlightedColor = new Color(0.3f, 0.3f, 0.3f, 0.8f);
-            cb.pressedColor = new Color(0.25f, 0.25f, 0.25f, 0.8f);
-            itemButton.colors = cb;
+            UIControls.ApplyButtonStyle(itemButton, UIButtonStyle.Subtle);
+            _shotItemButtons[shot.Name] = itemButton;
 
 
 #if IL2CPP
@@ -269,24 +279,44 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
 
 
             // Placeholder for Load button (to be styled and positioned better)
-            Button loadButton = UIControls.CreateButton(itemGO, "Load", $"Load_{shot.Name}", () => LoadShot(shot));
+            Button loadButton = UIControls.CreateButton(itemGO, "Load", $"Load_{shot.Name}", () => LoadShot(shot), UIButtonStyle.Subtle);
             LayoutElement loadButtonLayout = loadButton.gameObject.GetComponent<LayoutElement>();
             loadButtonLayout.minWidth = 60;
             loadButtonLayout.preferredWidth = 60;
 
-
             // Placeholder for Delete button
-            Button deleteButton = UIControls.CreateButton(itemGO, "Del", $"Delete_{shot.Name}", () => DeleteShot(shot));
+            Button deleteButton = UIControls.CreateButton(itemGO, "Del", $"Delete_{shot.Name}", () => DeleteShot(shot), UIButtonStyle.Subtle);
             LayoutElement deleteButtonLayout = deleteButton.gameObject.GetComponent<LayoutElement>();
             deleteButtonLayout.minWidth = 40;
             deleteButtonLayout.preferredWidth = 40;
+
+            UpdateShotSelectionVisual(shot.Name, _selectedShot != null && _selectedShot.Name == shot.Name);
         }
 
         private void OnShotSelected(CameraShot shot)
         {
             _selectedShot = shot;
+            RefreshShotSelectionVisuals();
             Core.Instance.LoggerInstance.Msg($"Selected shot: {shot.Name}");
             // Future: Update UI to show this shot is selected, enable/disable relevant buttons.
+        }
+
+        private void RefreshShotSelectionVisuals()
+        {
+            foreach (KeyValuePair<string, Button> pair in _shotItemButtons)
+            {
+                UpdateShotSelectionVisual(pair.Key, _selectedShot != null && _selectedShot.Name == pair.Key);
+            }
+        }
+
+        private void UpdateShotSelectionVisual(string shotName, bool selected)
+        {
+            if (!_shotItemButtons.TryGetValue(shotName, out Button button) || button == null)
+            {
+                return;
+            }
+
+            UIControls.ApplyButtonStyle(button, selected ? UIButtonStyle.Primary : UIButtonStyle.Subtle);
         }
 
 
@@ -303,6 +333,83 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
                 return;
             }
             Core.Instance.CameraManager.LoadShot(shot);
+        }
+
+        private void AddShotToTimeline(CameraShot shot)
+        {
+            if (shot == null)
+            {
+                Core.Instance.LoggerInstance.Warning("No shot selected to add to timeline.");
+                return;
+            }
+            if (Core.Instance.CameraManager == null)
+            {
+                Core.Instance.LoggerInstance.Error("CameraManager not available to add shot to timeline.");
+                return;
+            }
+
+            Core.Instance.CameraManager.AddShotToTimeline(shot);
+            Core.Instance.LoggerInstance.Msg($"Added shot to timeline: {shot.Name}");
+        }
+
+        private void AddShotToDollyPath(CameraShot shot)
+        {
+            if (shot == null)
+            {
+                Core.Instance.LoggerInstance.Warning("No shot selected to add to dolly path.");
+                return;
+            }
+            if (Core.Instance.CameraManager == null)
+            {
+                Core.Instance.LoggerInstance.Error("CameraManager not available to add shot to dolly path.");
+                return;
+            }
+
+            Core.Instance.CameraManager.AddShotToDollyPath(shot);
+            Core.Instance.LoggerInstance.Msg($"Added shot to dolly path: {shot.Name}");
+        }
+
+        private void CaptureCurrentKeyframe()
+        {
+            if (Core.Instance.CameraManager == null)
+            {
+                Core.Instance.LoggerInstance.Error("CameraManager not available to capture keyframe.");
+                return;
+            }
+
+            Core.Instance.CameraManager.CaptureTimelineKeyframe();
+            Core.Instance.LoggerInstance.Msg("Captured timeline keyframe");
+        }
+
+        private void ImportAllShotsAsTimeline()
+        {
+            if (Core.Instance.CameraManager == null)
+            {
+                Core.Instance.LoggerInstance.Error("CameraManager not available to import shots as a timeline.");
+                return;
+            }
+
+            if (Core.Instance.CameraManager.LoadAllSavedShotsAsTimeline("Saved Shots Timeline") == null)
+            {
+                Core.Instance.LoggerInstance.Warning("No saved shots available to import.");
+                return;
+            }
+
+            Core.Instance.LoggerInstance.Msg("Loaded saved shots into the timeline.");
+        }
+
+        private void ReplayAllShots()
+        {
+            if (Core.Instance.CameraManager == null)
+            {
+                Core.Instance.LoggerInstance.Error("CameraManager not available to replay shots.");
+                return;
+            }
+
+            if (!Core.Instance.CameraManager.PlayAllSavedShotsAsTimeline())
+            {
+                Core.Instance.LoggerInstance.Warning("No saved shots available to replay.");
+            }
         }
 
         private void DeleteShot(CameraShot shot)
@@ -340,6 +447,10 @@ namespace CineCam.UI.Panels // Changed namespace to CineCam.UI.Panels
             if (_shotNameInput != null)
             {
                 _shotNameInput.interactable = canSave;
+            }
+            if (_replayAllShotsButton != null)
+            {
+                _replayAllShotsButton.interactable = false;
             }
         }
     }

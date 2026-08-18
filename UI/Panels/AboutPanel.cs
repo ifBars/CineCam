@@ -72,7 +72,7 @@ namespace CineCam.UI
             RectTransform descRect = descObj.AddComponent<RectTransform>();
             descRect.sizeDelta = new Vector2(0, 80);
             _descriptionText = descObj.AddComponent<Text>();
-            _descriptionText.text = "A cinematic camera tool for Schedule I.\n\nUse this tool to create, edit, and play cinematic camera sequences.";
+            _descriptionText.text = "A cinematic camera tool for Schedule I.\n\nCreate polished camera shots with free-camera controls. Replay editing is coming soon.";
             _descriptionText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             _descriptionText.fontSize = 14;
             _descriptionText.color = Color.white;

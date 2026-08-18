@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net8.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>disable</Nullable>
+		<Il2CppGameInstallPath Condition="'$(Il2CppGameInstallPath)' == ''">$(S1_IL2CPP_GAME_PATH)</Il2CppGameInstallPath>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Include="..\Models\CameraShot.cs" Link="Models\CameraShot.cs" />
+		<Compile Include="..\Models\CameraSequence.cs" Link="Models\CameraSequence.cs" />
+		<Compile Include="..\Models\Playback\AnimationActionClip.cs" Link="Models\Playback\AnimationActionClip.cs" />
+		<Compile Include="..\Models\Playback\CameraKeyframe.cs" Link="Models\Playback\CameraKeyframe.cs" />
+		<Compile Include="..\Models\Playback\CineTimelineDocument.cs" Link="Models\Playback\CineTimelineDocument.cs" />
+		<Compile Include="..\Models\Playback\DollyPath.cs" Link="Models\Playback\DollyPath.cs" />
+		<Compile Include="..\Models\Playback\DollyPathPoint.cs" Link="Models\Playback\DollyPathPoint.cs" />
+		<Compile Include="..\Models\Playback\EntityBinding.cs" Link="Models\Playback\EntityBinding.cs" />
+		<Compile Include="..\Models\Playback\PlaybackEnums.cs" Link="Models\Playback\PlaybackEnums.cs" />
+		<Compile Include="..\Models\Playback\TimelineClip.cs" Link="Models\Playback\TimelineClip.cs" />
+		<Compile Include="..\Models\Playback\TimelineMarkerSnapshot.cs" Link="Models\Playback\TimelineMarkerSnapshot.cs" />
+		<Compile Include="..\Models\Playback\TimelineTrack.cs" Link="Models\Playback\TimelineTrack.cs" />
+		<Compile Include="..\Services\Playback\CameraTimelineEvaluator.cs" Link="Services\Playback\CameraTimelineEvaluator.cs" />
+		<Compile Include="..\Services\Playback\DollyPathEvaluator.cs" Link="Services\Playback\DollyPathEvaluator.cs" />
+		<Compile Include="..\Services\Playback\LegacyShotSequenceImporter.cs" Link="Services\Playback\LegacyShotSequenceImporter.cs" />
+		<Compile Include="..\Services\Playback\ManualTimelineAuthoring.cs" Link="Services\Playback\ManualTimelineAuthoring.cs" />
+		<Compile Include="..\Services\Playback\PlaybackClock.cs" Link="Services\Playback\PlaybackClock.cs" />
+		<Compile Include="..\Services\Playback\TimelineRepository.cs" Link="Services\Playback\TimelineRepository.cs" />
+		<Compile Include="..\Services\Playback\TimelineMarkerBuilder.cs" Link="Services\Playback\TimelineMarkerBuilder.cs" />
+		<Compile Include="..\Services\Playback\TimelineMarkerEditor.cs" Link="Services\Playback\TimelineMarkerEditor.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Reference Include="MelonLoader">
+			<HintPath>$(Il2CppGameInstallPath)\MelonLoader\net6\MelonLoader.dll</HintPath>
+		</Reference>
+		<Reference Include="UnityEngine.CoreModule">
+			<HintPath>$(Il2CppGameInstallPath)\MelonLoader\Il2CppAssemblies\UnityEngine.CoreModule.dll</HintPath>
+		</Reference>
+	</ItemGroup>
+</Project>

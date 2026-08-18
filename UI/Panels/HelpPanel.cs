@@ -54,12 +54,12 @@ namespace CineCam.UI
 
                 ["Modes"] = new("Camera Modes & States", new Dictionary<string, string>
                 {
-                    ["F5"] = "Lock/unlock camera movement (freeze camera position)",
-                    ["F6"] = "Toggle player movement on/off (enable/disable player controls)",
-                    ["F7"] = "Switch player follow mode",
-                    ["F8"] = "Toggle time freeze (pause/unpause game time)",
-                    ["F11"] = "Toggle fullscreen camera preview mode",
-                    ["ESC"] = "Exit camera mode and return to normal gameplay"
+                    ["Replay Editor"] = "Coming soon. Replay and timeline editing are disabled in this release",
+                    ["Shots Panel"] = "Save, load, and delete reusable camera positions",
+                    ["F5"] = "Lock/unlock camera movement (advanced shortcut)",
+                    ["F6"] = "Toggle player movement on/off (advanced shortcut)",
+                    ["F8"] = "Toggle time freeze (advanced shortcut)",
+                    ["ESC"] = "Stop playback, exit camera states, or return to normal gameplay"
                 }),
 
                 ["Visual"] = new("Visual Aids & Debug Tools", new Dictionary<string, string>
@@ -161,8 +161,10 @@ namespace CineCam.UI
             buttonObj.transform.SetParent(_tabContainer.transform, false);
 
             Image buttonBg = buttonObj.AddComponent<Image>();
+            buttonBg.color = new Color(0.22f, 0.22f, 0.22f, 0.9f);
             Button button = buttonObj.AddComponent<Button>();
             button.targetGraphic = buttonBg;
+            button.transition = Selectable.Transition.ColorTint;
 
             // Tab button styling with improved colors and transitions
             ColorBlock colors = button.colors;

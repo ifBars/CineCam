@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.UI;
+using CineCam.UI.Components;
 
 #if IL2CPP
 using UnityEngine.Events;
@@ -15,8 +16,6 @@ namespace CineCam.UI
         private GameObject _buttonContainer;
         private Dictionary<string, Button> _panelButtons =
             new Dictionary<string, Button>();
-        private Color _activeButtonColor = new Color(0.3f, 0.7f, 1f);
-        private Color _inactiveButtonColor = new Color(0.2f, 0.2f, 0.2f);
         private EditorUI _editorUI;
         private Text _titleText;
         private MelonLoader.MelonLogger.Instance _loggerInstance;
@@ -43,7 +42,7 @@ namespace CineCam.UI
 
             // Add background image
             Image bgImage = _toolbarObject.AddComponent<Image>();
-            bgImage.color = new Color(0.1f, 0.1f, 0.1f, 0.9f);
+            bgImage.color = UIControls.PanelBackground;
 
             // Create button container
             _buttonContainer = new GameObject("ButtonContainer");
@@ -62,7 +61,7 @@ namespace CineCam.UI
             layoutGroup.spacing = 10;
             layoutGroup.padding = new RectOffset(5, 5, 2, 2);
             layoutGroup.childAlignment = TextAnchor.MiddleRight;
-            layoutGroup.childControlWidth = false;
+            layoutGroup.childControlWidth = true;
             layoutGroup.childControlHeight = true;
             layoutGroup.childForceExpandWidth = false;
             layoutGroup.childForceExpandHeight = true;
@@ -89,10 +88,10 @@ namespace CineCam.UI
             _titleText.fontStyle = FontStyle.Bold;
             _titleText.fontSize = 18;
             _titleText.alignment = TextAnchor.MiddleLeft;
-            _titleText.color = Color.white;
+            _titleText.color = UIControls.TextPrimary;
         }
 
-        public void AddPanelButton(string panelId, string displayName)
+        public void AddPanelButton(string panelId, string displayName, bool comingSoon = false)
         {
             if (_buttonContainer == null) return;
 
@@ -101,7 +100,9 @@ namespace CineCam.UI
             buttonObj.transform.SetParent(_buttonContainer.transform, false);
 
             RectTransform buttonRect = buttonObj.AddComponent<RectTransform>();
-            buttonRect.sizeDelta = new Vector2(100, 30);
+            float buttonWidth = comingSoon ? 210f : 100f;
+            buttonRect.sizeDelta = new Vector2(buttonWidth, 30);
+            UIControls.SetLayout(buttonObj, buttonWidth, UIControls.StandardControlHeight);
 
             // Add button image
             Image buttonImage = buttonObj.AddComponent<Image>();
@@ -110,16 +111,9 @@ namespace CineCam.UI
             // Add button component
             Button button = buttonObj.AddComponent<Button>();
             button.targetGraphic = buttonImage;
+            button.interactable = !comingSoon;
 
-            // Normal color
-            ColorBlock colors = button.colors;
-            colors.normalColor = _inactiveButtonColor;
-            colors.highlightedColor = new Color(0.3f, 0.3f, 0.3f);
-            colors.pressedColor = new Color(0.2f, 0.5f, 0.8f);
-            colors.selectedColor = _activeButtonColor;
-            colors.disabledColor = new Color(0.1f, 0.1f, 0.1f);
-            colors.colorMultiplier = 1f;
-            button.colors = colors;
+            ApplyButtonState(button, false);
 
             // Add text
             GameObject textObj = new GameObject("Text");
@@ -134,53 +128,57 @@ namespace CineCam.UI
             Text buttonText = textObj.AddComponent<Text>();
             buttonText.text = displayName;
             buttonText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            buttonText.fontSize = 14;
-            buttonText.alignment = TextAnchor.MiddleCenter;
-            buttonText.color = Color.white;
+            UIControls.StyleControlText(buttonText, 14, TextAnchor.MiddleCenter);
 
-            // Add click handler
-#if IL2CPP
-            Action clickAction = () => {
-                _editorUI.TogglePanelVisibility(panelId);
-                // After toggling, update this button's state
-                BasePanel panel = _editorUI.GetPanel(panelId);
-                if (panel != null)
-                {
-                    UpdateButtonState(panelId, panel.IsVisible);
-                }
-            };
-            button.onClick.AddListener(DelegateSupport.ConvertDelegate<UnityAction>(clickAction));
-#else
-            button.onClick.AddListener(() =>
+            // Add click handler for available panels only.
+            if (!comingSoon)
             {
-                _editorUI.TogglePanelVisibility(panelId);
-                // After toggling, update this button's state
-                BasePanel panel = _editorUI.GetPanel(panelId);
-                if (panel != null)
+#if IL2CPP
+                Action clickAction = () => {
+                    _editorUI.TogglePanelVisibility(panelId);
+                    BasePanel panel = _editorUI.GetPanel(panelId);
+                    if (panel != null)
+                    {
+                        UpdateButtonState(panelId, panel.IsVisible);
+                    }
+                };
+                button.onClick.AddListener(DelegateSupport.ConvertDelegate<UnityAction>(clickAction));
+#else
+                button.onClick.AddListener(() =>
                 {
-                    UpdateButtonState(panelId, panel.IsVisible);
-                }
-            });
+                    _editorUI.TogglePanelVisibility(panelId);
+                    BasePanel panel = _editorUI.GetPanel(panelId);
+                    if (panel != null)
+                    {
+                        UpdateButtonState(panelId, panel.IsVisible);
+                    }
+                });
 #endif
+            }
 
             // Store reference to button
             _panelButtons[panelId] = button;
             // Set initial state
             BasePanel initialPanel = _editorUI.GetPanel(panelId);
-            UpdateButtonState(panelId, initialPanel != null && initialPanel.IsVisible);
+            UpdateButtonState(panelId, !comingSoon && initialPanel != null && initialPanel.IsVisible);
             // Default to inactive if panel not found (should not happen)
         }
 
         public void UpdateButtonState(string panelId, bool isPanelVisible)
         {
-            if (_panelButtons.TryGetValue(panelId, out Button button) && button != null && button.targetGraphic is Image image)
+            if (_panelButtons.TryGetValue(panelId, out Button button) && button != null)
             {
-                image.color = isPanelVisible ? _activeButtonColor : _inactiveButtonColor;
+                ApplyButtonState(button, isPanelVisible);
             }
             else
             {
                 // _loggerInstance?.Warning($"Toolbar: Could not find button or image for panelId {panelId} to update state.");
             }
+        }
+
+        private void ApplyButtonState(Button button, bool isPanelVisible)
+        {
+            UIControls.ApplyButtonStyle(button, isPanelVisible ? UIButtonStyle.Primary : UIButtonStyle.Subtle);
         }
     }
 }

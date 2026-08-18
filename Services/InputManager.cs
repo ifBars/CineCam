@@ -39,6 +39,11 @@ namespace CineCam.Services
         /// </summary>
         public static void Initialize()
         {
+            if (_inputCacheInitialized)
+            {
+                return;
+            }
+
             MelonPreferences_Category category = MelonPreferences.CreateCategory("CineCamKeyBindings");
 
             foreach (var binding in _keyBindings)

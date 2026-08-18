@@ -29,11 +29,15 @@ namespace CineCam.UI
     {
         public string PanelName;
         public SerializableVector2 Position;
+        public SerializableVector2 Size;
         public bool IsVisible;
 
         public string ToJson()
         {
-            return $"{{\"PanelName\":\"{PanelName}\",\"Position\":{{\"X\":{Position.X},\"Y\":{Position.Y}}},\"IsVisible\":{IsVisible.ToString().ToLower()}}}";
+            string sizeJson = Size == null
+                ? "null"
+                : $"{{\"X\":{Size.X},\"Y\":{Size.Y}}}";
+            return $"{{\"PanelName\":\"{PanelName}\",\"Position\":{{\"X\":{Position.X},\"Y\":{Position.Y}}},\"Size\":{sizeJson},\"IsVisible\":{IsVisible.ToString().ToLower()}}}";
         }
 
         public static PanelState FromJson(string json)
@@ -55,6 +59,21 @@ namespace CineCam.UI
                 float y = float.Parse(json.Substring(yStart, yEnd - yStart));
 
                 result.Position = new SerializableVector2 { X = x, Y = y };
+
+                int sizePropertyIndex = json.IndexOf("\"Size\":");
+                if (sizePropertyIndex >= 0)
+                {
+                    int sizeXStart = json.IndexOf("\"X\":", sizePropertyIndex) + "\"X\":".Length;
+                    int sizeXEnd = json.IndexOf(",", sizeXStart);
+                    int sizeYStart = json.IndexOf("\"Y\":", sizePropertyIndex) + "\"Y\":".Length;
+                    int sizeYEnd = json.IndexOf("}", sizeYStart);
+                    if (sizeXStart > "\"X\":".Length - 1 && sizeXEnd > sizeXStart && sizeYStart > "\"Y\":".Length - 1 && sizeYEnd > sizeYStart)
+                    {
+                        float sizeX = float.Parse(json.Substring(sizeXStart, sizeXEnd - sizeXStart));
+                        float sizeY = float.Parse(json.Substring(sizeYStart, sizeYEnd - sizeYStart));
+                        result.Size = new SerializableVector2 { X = sizeX, Y = sizeY };
+                    }
+                }
                 
                 int visibleStart = json.IndexOf("\"IsVisible\":") + "\"IsVisible\":".Length;
                 int visibleEnd = json.IndexOf("}", visibleStart);
@@ -151,16 +170,6 @@ namespace CineCam.UI
 
     public class UISerializer
     {
-        private static readonly string SavePath = Path.Combine(
-            MelonEnvironment.UserDataDirectory,
-            "CineCam",
-            "ui_state.json");
-
-        private static readonly string PanelStatePath = Path.Combine(
-            MelonEnvironment.UserDataDirectory,
-            "CineCam",
-            "panel_states.json");
-
         public static void SaveUIState(EditorUI editorUI, MelonLoader.MelonLogger.Instance loggerInstance)
         {
             try
@@ -181,6 +190,7 @@ namespace CineCam.UI
                             {
                                 PanelName = panelName,
                                 Position = new SerializableVector2(panel.GetPosition()),
+                                Size = new SerializableVector2(panel.PanelSize),
                                 IsVisible = panel.IsVisible
                             };
                             state.PanelStates.Add(panelState);
@@ -194,34 +204,7 @@ namespace CineCam.UI
                     throw;
                 }
 
-                try
-                {
-                    string directory = Path.GetDirectoryName(SavePath);
-                    if (!Directory.Exists(directory) && !string.IsNullOrEmpty(directory))
-                    {
-                        Directory.CreateDirectory(directory);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    loggerInstance.Error($"Error creating directory: {ex.Message}");
-                    throw;
-                }
-
-                try
-                {
-                    // Create a custom JSON representation instead of using JsonUtility.ToJson
-                    string jsonData = $"{{\"IsUIVisible\":{state.IsUIVisible.ToString().ToLower()},\"PanelStates\":{state.SerializePanelStates()}}}";
-                    File.WriteAllText(SavePath, jsonData);
-
-                    string panelJsonData = state.SerializePanelStates();
-                    File.WriteAllText(PanelStatePath, panelJsonData);
-                }
-                catch (Exception ex)
-                {
-                    loggerInstance.Error($"Error during serialization: {ex.Message}");
-                    throw;
-                }
+                UIStatePersistence.Save(state, loggerInstance);
             }
             catch (Exception ex)
             {
@@ -231,46 +214,7 @@ namespace CineCam.UI
 
         public static UIState LoadUIState(MelonLoader.MelonLogger.Instance loggerInstance)
         {
-            try
-            {
-                if (!File.Exists(SavePath))
-                {
-                    return new UIState { IsUIVisible = true };
-                }
-
-                string jsonData = File.ReadAllText(SavePath);
-                
-                // Parse the JSON manually instead of using JsonUtility.FromJson
-                UIState state = new UIState();
-                
-                try
-                {
-                    // Parse IsUIVisible
-                    int visibleStart = jsonData.IndexOf("\"IsUIVisible\":") + "\"IsUIVisible\":".Length;
-                    int visibleEnd = jsonData.IndexOf(",", visibleStart);
-                    string visibleStr = jsonData.Substring(visibleStart, visibleEnd - visibleStart).Trim();
-                    state.IsUIVisible = visibleStr.ToLower() == "true";
-                    
-                    // Load panel states if they exist
-                    if (File.Exists(PanelStatePath))
-                    {
-                        string panelJsonData = File.ReadAllText(PanelStatePath);
-                        state.DeserializePanelStates(panelJsonData);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    loggerInstance.Error($"Error parsing main UI state: {ex.Message}");
-                    state.IsUIVisible = true;  // Default value
-                }
-
-                return state;
-            }
-            catch (Exception ex)
-            {
-                loggerInstance.Error($"Failed to load UI state: {ex.Message}\nStack trace: {ex.StackTrace}");
-                return new UIState { IsUIVisible = true };
-            }
+            return UIStatePersistence.Load(loggerInstance);
         }
     }
 }

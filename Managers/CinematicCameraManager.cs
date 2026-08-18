@@ -1,5 +1,7 @@
 using CineCam.Models;
+using CineCam.Models.Playback;
 using CineCam.Services;
+using CineCam.Services.Cameras;
 using CineCam.UI;
 using CineCam.Patches; // Add this for CinematicCameraIntegration
 using MelonLoader;
@@ -23,6 +25,7 @@ using Il2CppScheduleOne.Doors;
 using Il2CppScheduleOne.AvatarFramework.Animation;
 #endif
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
@@ -41,10 +44,6 @@ namespace CineCam.Managers
 
     public class CinematicCameraManager
     {
-        // Constants
-        private const float MIN_FOV = 10f;
-        private const float PRECISION_MODE_MULTIPLIER = 0.3f; // 30% of normal speed for precision mode
-
         // References
         public readonly PlayerCamera playerCamera;
 
@@ -53,94 +52,58 @@ namespace CineCam.Managers
         private Quaternion lockedCameraRotation;
         private bool cameraLocked = false;
         private bool playerControlMode = false;
-        private float initialFov;
-        private object sequenceCoroutine;
-        private bool inSequence = false;
-        private CameraFollowMode currentFollowMode = CameraFollowMode.None;
-        
-        // Enhanced follow mode tracking
-        private Transform followTarget; // The transform we're following
-        private Vector3 localPositionOffset; // Position offset in target's local space
-        private Vector3 worldPositionOffset; // Fallback world space offset
-        private bool useLocalSpaceOffset = true; // Whether to use local or world space offset
-        
-        // Camera follow mode preferences (local to manager, not saved)
-        private bool cameraFollowPositionEnabled = true;
-        private bool cameraFollowRotationEnabled = true;
-        
-        private bool isPrecisionModeActive = false;
-        private float normalCameraSpeed = 10.0f;
+        private CameraMotionController motionController;
+        private CameraShotPlaybackController shotPlaybackController;
+        private CameraFollowController followController;
+        private NpcEyeMovementController npcEyeMovementController;
+        private VehicleSkateboardCameraController vehicleSkateboardController;
+        private CameraRigManager cameraRigManager;
+
         // Store the original camera mode to restore it later
         private PlayerCamera.ECameraMode originalCameraMode;
-        // References to vehicle/skateboard camera components that need to be disabled
-#if MONO
-        private VehicleCamera vehicleCameraComponent;
-        private SkateboardCamera skateboardCameraComponent;
-#else
-        private Il2CppScheduleOne.Vehicles.VehicleCamera vehicleCameraComponent;
-        private Il2CppScheduleOne.Skating.SkateboardCamera skateboardCameraComponent;
-#endif
-        private bool originalVehicleCameraState;
-        private bool originalSkateboardCameraState;
-        // References to vehicle/skateboard components to control input
-#if MONO
-        private LandVehicle activeVehicle;
-        private Skateboard activeSkateboard;
-#else
-        private Il2CppScheduleOne.Vehicles.LandVehicle activeVehicle;
-        private Il2CppScheduleOne.Skating.Skateboard activeSkateboard;
-#endif
-        // Store original input state
-        private bool originalVehicleDriverState;
-        private bool originalSkateboardCanMove;
-        // Track if we've found and disabled vehicle/skateboard components
-        private bool vehicleComponentsFound = false;
-        private bool skateboardComponentsFound = false;
-        // Vehicle HUD reference
-        private GameObject vehicleHUD;
-        private GameObject vehicleCanvas;
-
-        // Shot management
-        private List<CameraShot> shotSequence = new List<CameraShot>();
-        private int currentShotIndex = 0;
-
-        // NPC eye movement control
-        private Dictionary<AvatarLookController, bool> avatarLookControllers = new Dictionary<AvatarLookController, bool>();
-        private bool avatarLookControllersDisabled = false;
-        private float npcCheckInterval = 5.0f; // Check for new NPCs every 5 seconds
-        private float lastNpcCheckTime = 0f;
-
         // Properties
         public bool IsActive => cameraLocked || playerCamera.FreeCamEnabled || playerControlMode;
         public bool IsCameraLocked => cameraLocked;
         public bool IsPlayerControlMode => playerControlMode;
         public bool IsFreeCamEnabled => playerCamera.FreeCamEnabled && !playerControlMode;
-        public bool InSequence => inSequence;
-        public bool IsCameraFollowModeActive => currentFollowMode != CameraFollowMode.None;
-        public bool IsPositionFollowActive => (currentFollowMode & CameraFollowMode.Position) == CameraFollowMode.Position;
-        public bool IsRotationFollowActive => (currentFollowMode & CameraFollowMode.Rotation) == CameraFollowMode.Rotation;
-        public CameraFollowMode CurrentFollowMode => currentFollowMode;
+        public bool InSequence => shotPlaybackController?.InSequence == true;
+        public float TimelineCurrentTime => shotPlaybackController?.TimelineCurrentTime ?? 0f;
+        public float TimelineDuration => shotPlaybackController?.TimelineDuration ?? 0f;
+        public IReadOnlyList<TimelineMarkerSnapshot> TimelineMarkers => shotPlaybackController?.TimelineMarkers ?? new List<TimelineMarkerSnapshot>();
+        public string MultiDisplayStatus => cameraRigManager?.MultiDisplayStatus ?? "Single display";
+        public int AvailableDisplayCount => cameraRigManager?.AvailableDisplayCount ?? 1;
+        public CameraOutputRole ActiveCameraOutputRole => shotPlaybackController?.ActiveOutputRole ?? CameraOutputRole.Main;
+        public bool IsCameraFollowModeActive => followController?.IsActive == true;
+        public bool IsPositionFollowActive => followController?.IsPositionActive == true;
+        public bool IsRotationFollowActive => followController?.IsRotationActive == true;
+        public CameraFollowMode CurrentFollowMode => followController?.CurrentMode ?? CameraFollowMode.None;
         public bool CameraFollowPositionEnabled 
         { 
-            get => cameraFollowPositionEnabled; 
-            set => cameraFollowPositionEnabled = value; 
+            get => followController?.PositionEnabled ?? true;
+            set
+            {
+                if (followController != null)
+                {
+                    followController.PositionEnabled = value;
+                }
+            }
         }
         public bool CameraFollowRotationEnabled 
         { 
-            get => cameraFollowRotationEnabled; 
-            set => cameraFollowRotationEnabled = value; 
-        }
-        public float CurrentFOV => playerCamera.Camera.fieldOfView;
-        public float FreeCamSpeed
-        {
-            get => playerCamera.FreeCamSpeed;
+            get => followController?.RotationEnabled ?? true;
             set
             {
-                if (playerCamera != null && IsFreeCamEnabled && !cameraLocked)
+                if (followController != null)
                 {
-                    playerCamera.FreeCamSpeed = value;
+                    followController.RotationEnabled = value;
                 }
             }
+        }
+        public float CurrentFOV => motionController.CurrentFov;
+        public float FreeCamSpeed
+        {
+            get => motionController.FreeCamSpeed;
+            set => motionController.FreeCamSpeed = value;
         }
 
         /// <summary>
@@ -154,16 +117,95 @@ namespace CineCam.Managers
         public CinematicCameraManager(PlayerCamera playerCamera)
         {
             this.playerCamera = playerCamera;
-            initialFov = playerCamera.Camera.fieldOfView;
             originalCameraMode = playerCamera.CameraMode;
+            motionController = new CameraMotionController(
+                playerCamera,
+                () => cameraLocked,
+                () => playerControlMode);
 
             // Initialize the camera shot manager
             CameraShotManager.Initialize();
+            shotPlaybackController = new CameraShotPlaybackController(
+                playerCamera,
+                () =>
+                {
+                    if (!playerCamera.FreeCamEnabled)
+                    {
+                        SetCineCamFreeCam(true);
+                    }
+
+                    return playerCamera.FreeCamEnabled;
+                },
+                () => cameraLocked,
+                value => cameraLocked = value,
+                (position, rotation) =>
+                {
+                    lockedCameraPosition = position;
+                    lockedCameraRotation = rotation;
+                });
+            followController = new CameraFollowController(
+                playerCamera,
+                () => playerControlMode,
+                () => cameraLocked,
+                () => lockedCameraPosition,
+                () => lockedCameraRotation,
+                (position, rotation) =>
+                {
+                    lockedCameraPosition = position;
+                    lockedCameraRotation = rotation;
+                });
+            npcEyeMovementController = new NpcEyeMovementController();
+            vehicleSkateboardController = new VehicleSkateboardCameraController();
+            cameraRigManager = new CameraRigManager(playerCamera);
 
             // Initialize the input manager
             // InputManager.Initialize();
 
             Core.Instance.LoggerInstance.Msg("Cinematic camera manager initialized.");
+        }
+
+        public void Shutdown(string reason)
+        {
+            Core.Instance?.LoggerInstance.Msg($"Shutting down CineCam scene runtime: {reason}");
+
+            try
+            {
+                shotPlaybackController?.Stop();
+            }
+            catch (System.Exception ex)
+            {
+                Core.Instance?.LoggerInstance.Warning($"Failed to stop timeline during shutdown: {ex.Message}");
+            }
+
+            try
+            {
+                if (playerControlMode)
+                {
+                    TogglePlayerControl();
+                }
+                else if (cameraLocked || playerCamera.FreeCamEnabled)
+                {
+                    SetCineCamFreeCam(false);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Core.Instance?.LoggerInstance.Warning($"Failed to restore camera state during shutdown: {ex.Message}");
+            }
+
+            try
+            {
+                followController?.Disable();
+                cameraRigManager?.DestroyAll();
+                CinematicCameraIntegration.ForceInactive();
+            }
+            catch (System.Exception ex)
+            {
+                Core.Instance?.LoggerInstance.Warning($"Failed to clear camera auxiliaries during shutdown: {ex.Message}");
+            }
+
+            cameraLocked = false;
+            playerControlMode = false;
         }
 
         /// <summary>
@@ -184,152 +226,11 @@ namespace CineCam.Managers
             if (isTyping)
                 return;
 
-            // Check for new NPCs if free cam is enabled
-            if (playerCamera.FreeCamEnabled && avatarLookControllersDisabled)
-            {
-                if (Time.time - lastNpcCheckTime >= npcCheckInterval)
-                {
-                    CheckForNewNpcs();
-                    lastNpcCheckTime = Time.time;
-                }
-            }
+            npcEyeMovementController.Update(playerCamera.FreeCamEnabled);
 
-            // New camera follow logic - handles both position and rotation follow modes
-            if (currentFollowMode != CameraFollowMode.None && playerControlMode && playerCamera != null && playerCamera.transform != null)
-            {
-                if (followTarget != null)
-                {
-                    try
-                    {
-                        float smoothness = (Core.Instance != null && Core.CameraFollowSmoothness != null && Core.CameraFollowSmoothness.Value > 0.001f)
-                                         ? Core.CameraFollowSmoothness.Value
-                                         : 0.1f; // Default smoothness
+            shotPlaybackController.Update(Time.deltaTime);
 
-                        // Handle position following
-                        if ((currentFollowMode & CameraFollowMode.Position) == CameraFollowMode.Position)
-                        {
-                            Vector3 targetCameraPosition;
-                            
-                            if (useLocalSpaceOffset && followTarget != null)
-                            {
-                                // Transform the local offset to world space using the target's current transform
-                                targetCameraPosition = followTarget.TransformPoint(localPositionOffset);
-                            }
-                            else
-                            {
-                                // Fallback to world space offset
-                                targetCameraPosition = followTarget.position + worldPositionOffset;
-                            }
-                            
-                            playerCamera.transform.position = Vector3.Lerp(
-                                playerCamera.transform.position,
-                                targetCameraPosition,
-                                Time.deltaTime / smoothness
-                            );
-
-                            // Update locked position for when position following is disabled
-                            lockedCameraPosition = playerCamera.transform.position;
-                        }
-                        else if (cameraLocked)
-                        {
-                            // If position following is disabled but camera is locked, maintain locked position
-                            playerCamera.transform.position = lockedCameraPosition;
-                        }
-
-                        // Handle rotation following
-                        if ((currentFollowMode & CameraFollowMode.Rotation) == CameraFollowMode.Rotation)
-                        {
-                            Vector3 directionToTarget = followTarget.position - playerCamera.transform.position;
-                            if (directionToTarget != Vector3.zero)
-                            {
-                                Quaternion targetRotation = Quaternion.LookRotation(directionToTarget);
-                                
-                                playerCamera.transform.rotation = Quaternion.Slerp(
-                                    playerCamera.transform.rotation,
-                                    targetRotation,
-                                    Time.deltaTime / smoothness
-                                );
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        currentFollowMode = CameraFollowMode.None; // Disable on error
-                        Core.Instance.LoggerInstance.Error($"Error in camera follow mode: {ex.Message}\n{ex.StackTrace}");
-                    }
-                }
-                else if (Player.Local != null)
-                {
-                    // Fallback to old behavior if followTarget is null but Player.Local exists
-                    try
-                    {
-                        Vector3 targetPosition;
-                        if (Player.Local.CurrentVehicle != null)
-                        {
-                            targetPosition = Player.Local.CurrentVehicle.transform.position;
-                            followTarget = Player.Local.CurrentVehicle.transform; // Update follow target
-                        }
-                        else
-                        {
-                            targetPosition = Player.Local.transform.position;
-                            followTarget = Player.Local.transform; // Update follow target
-                        }
-
-                        float smoothness = (Core.Instance != null && Core.CameraFollowSmoothness != null && Core.CameraFollowSmoothness.Value > 0.001f)
-                                         ? Core.CameraFollowSmoothness.Value
-                                         : 0.1f;
-
-                        if ((currentFollowMode & CameraFollowMode.Position) == CameraFollowMode.Position)
-                        {
-                            Vector3 targetCameraPosition = targetPosition + worldPositionOffset;
-                            playerCamera.transform.position = Vector3.Lerp(
-                                playerCamera.transform.position,
-                                targetCameraPosition,
-                                Time.deltaTime / smoothness
-                            );
-                            lockedCameraPosition = playerCamera.transform.position;
-                        }
-
-                        if ((currentFollowMode & CameraFollowMode.Rotation) == CameraFollowMode.Rotation)
-                        {
-                            if (cameraLocked && (currentFollowMode & CameraFollowMode.Position) != CameraFollowMode.Position)
-                            {
-                                playerCamera.transform.position = lockedCameraPosition;
-                            }
-
-                            Vector3 directionToTarget = targetPosition - playerCamera.transform.position;
-                            if (directionToTarget != Vector3.zero)
-                            {
-                                Quaternion targetRotation = Quaternion.LookRotation(directionToTarget);
-                                playerCamera.transform.rotation = Quaternion.Slerp(
-                                    playerCamera.transform.rotation,
-                                    targetRotation,
-                                    Time.deltaTime / smoothness
-                                );
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        currentFollowMode = CameraFollowMode.None;
-                        Core.Instance.LoggerInstance.Error($"Error in camera follow mode fallback: {ex.Message}\n{ex.StackTrace}");
-                    }
-                }
-                else
-                {
-                    // If both followTarget and Player.Local are null, disable follow mode
-                    if (currentFollowMode != CameraFollowMode.None)
-                    {
-                        Core.Instance.LoggerInstance.Warning("Camera follow mode: Target references are null. Disabling follow.");
-                        currentFollowMode = CameraFollowMode.None;
-                        followTarget = null;
-                        if (playerControlMode && playerCamera != null && cameraLocked)
-                        {
-                            playerCamera.transform.rotation = lockedCameraRotation;
-                        }
-                    }
-                }
-            }
+            followController.Update();
 
             // Check for CinematicCameraIntegration changes
             CinematicCameraIntegration.CheckCinematicStateChange();
@@ -340,84 +241,7 @@ namespace CineCam.Managers
         /// </summary>
         private void FindCameraComponents()
         {
-            // Reset state tracking
-            vehicleComponentsFound = false;
-            skateboardComponentsFound = false;
-
-            // Clear previous references
-            activeVehicle = null;
-            activeSkateboard = null;
-            vehicleCameraComponent = null;
-            skateboardCameraComponent = null;
-            vehicleHUD = null;
-            vehicleCanvas = null;
-
-            // Check if player is null
-            if (Player.Local == null)
-            {
-                Core.Instance.LoggerInstance.Warning("FindCameraComponents: Player.Local is null");
-                return;
-            }
-
-            // Check if player is in a vehicle
-            if (Player.Local.CurrentVehicle != null)
-            {
-                // Convert NetworkObject to LandVehicle
-                activeVehicle = Player.Local.CurrentVehicle.GetComponent<LandVehicle>();
-                if (activeVehicle == null)
-                {
-                    Core.Instance.LoggerInstance.Error("Could not get LandVehicle component from CurrentVehicle");
-                    return;
-                }
-
-                // Find the vehicle camera component
-                vehicleCameraComponent = activeVehicle.GetComponent<VehicleCamera>();
-                if (vehicleCameraComponent != null)
-                {
-                    originalVehicleCameraState = vehicleCameraComponent.enabled;
-                    vehicleComponentsFound = true;
-                }
-
-                // Store original driver state
-                originalVehicleDriverState = activeVehicle.localPlayerIsDriver;
-
-                // Find vehicle HUD/canvas if they exist
-                if (activeVehicle.transform.Find("Canvas") != null)
-                {
-                    vehicleCanvas = activeVehicle.transform.Find("Canvas").gameObject;
-                }
-
-                // Look for VehicleCanvas in the scene
-                var vehicleCanvasObj = UnityEngine.Object.FindObjectOfType<VehicleCanvas>();
-                if (vehicleCanvasObj != null)
-                {
-                    vehicleHUD = vehicleCanvasObj.gameObject;
-                }
-            }
-
-            // Check if player is on a skateboard
-            if (Player.Local.IsSkating)
-            {
-                // Try to find the skateboard being used by the player
-                Skateboard[] skateboards = UnityEngine.Object.FindObjectsOfType<Skateboard>();
-                foreach (var skateboard in skateboards)
-                {
-                    if (skateboard.Rider == Player.Local)
-                    {
-                        // Found the active skateboard
-                        activeSkateboard = skateboard;
-                        skateboardCameraComponent = skateboard.GetComponent<SkateboardCamera>();
-                        if (skateboardCameraComponent != null)
-                        {
-                            originalSkateboardCameraState = skateboardCameraComponent.enabled;
-                            skateboardComponentsFound = true;
-                        }
-                        // Store original state of movement input
-                        originalSkateboardCanMove = skateboard.enabled;
-                        break;
-                    }
-                }
-            }
+            vehicleSkateboardController.FindComponents();
         }
 
         /// <summary>
@@ -425,15 +249,7 @@ namespace CineCam.Managers
         /// </summary>
         private void DisableCameraComponents()
         {
-            if (vehicleCameraComponent != null)
-            {
-                vehicleCameraComponent.enabled = false;
-            }
-
-            if (skateboardCameraComponent != null)
-            {
-                skateboardCameraComponent.enabled = false;
-            }
+            vehicleSkateboardController.DisableCameraComponents();
         }
 
         /// <summary>
@@ -441,15 +257,7 @@ namespace CineCam.Managers
         /// </summary>
         private void RestoreCameraComponents()
         {
-            if (vehicleCameraComponent != null && vehicleComponentsFound)
-            {
-                vehicleCameraComponent.enabled = originalVehicleCameraState;
-            }
-
-            if (skateboardCameraComponent != null && skateboardComponentsFound)
-            {
-                skateboardCameraComponent.enabled = originalSkateboardCameraState;
-            }
+            vehicleSkateboardController.RestoreCameraComponents();
         }
 
         public void HandlePlayerInteraction()
@@ -563,140 +371,11 @@ namespace CineCam.Managers
         }
 
         /// <summary>
-        /// Helper method to fully stop a vehicle by zeroing velocity and resetting speed values
-        /// </summary>
-        private void StopVehicle(LandVehicle vehicle)
-        {
-            if (vehicle == null || vehicle.Rb == null)
-                return;
-
-            try
-            {
-                // Set velocity to zero to fully stop the vehicle
-                vehicle.Rb.velocity = Vector3.zero;
-                vehicle.Rb.angularVelocity = Vector3.zero;
-
-                // Force the vehicle to apply handbrake to prevent it from moving
-                vehicle.ApplyHandbrake();
-
-                // Try to force reset the speed properties through reflection
-                FieldInfo previousSpeedsField = typeof(LandVehicle).GetField("previousSpeeds",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-
-                if (previousSpeedsField != null)
-                {
-                    List<float> zeroSpeedList = new List<float>();
-                    for (int i = 0; i < 20; i++) // Fill with enough zeros to affect the average
-                    {
-                        zeroSpeedList.Add(0f);
-                    }
-                    previousSpeedsField.SetValue(vehicle, zeroSpeedList);
-                }
-            }
-            catch (Exception ex)
-            {
-                Core.Instance.LoggerInstance.Error($"Error stopping vehicle: {ex.Message}");
-            }
-        }
-
-        /// <summary>
         /// Disable vehicle/skateboard input
         /// </summary>
         private void DisableVehicleSkateboardInput()
         {
-            // Only attempt to disable vehicle input if we found a vehicle
-            if (activeVehicle != null && vehicleComponentsFound)
-            {
-                // Use reflection to access the property (don't try direct access)
-                PropertyInfo driverProperty = typeof(LandVehicle).GetProperty("localPlayerIsDriver",
-                    BindingFlags.Instance |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Public);
-
-                PropertyInfo isInVehicleProperty = typeof(LandVehicle).GetProperty("localPlayerIsInVehicle",
-                    BindingFlags.Instance |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Public);
-
-                if (driverProperty != null && isInVehicleProperty != null)
-                {
-                    try
-                    {
-                        // Set via property's SetMethod directly
-                        var setMethod = driverProperty.GetSetMethod(true);
-                        var setMethod2 = isInVehicleProperty.GetSetMethod(true);
-                        if (setMethod != null)
-                        {
-                            setMethod.Invoke(activeVehicle, new object[] { false });
-                        }
-                        if (setMethod2 != null)
-                        {
-                            setMethod2.Invoke(activeVehicle, new object[] { false });
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Core.Instance.LoggerInstance.Error($"Error setting property: {ex.Message}");
-                    }
-                }
-
-                // Additional approach: Disable the vehicle camera completely
-                if (vehicleCameraComponent != null)
-                {
-                    vehicleCameraComponent.enabled = false;
-                }
-
-                // Handle throttle and steering directly to prevent movement
-                try
-                {
-                    // Block throttle
-                    PropertyInfo throttleProperty = typeof(LandVehicle).GetProperty("currentThrottle");
-                    if (throttleProperty != null && throttleProperty.CanWrite)
-                    {
-                        throttleProperty.SetValue(activeVehicle, 0f);
-                    }
-                    else
-                    {
-                        // Try throttle as a field
-                        FieldInfo throttleField = typeof(LandVehicle).GetField("currentThrottle",
-                            BindingFlags.Instance |
-                            BindingFlags.NonPublic |
-                            BindingFlags.Public);
-
-                        if (throttleField != null)
-                        {
-                            throttleField.SetValue(activeVehicle, 0f);
-                        }
-                    }
-
-                    // Set brakes applied
-                    PropertyInfo brakesProperty = typeof(LandVehicle).GetProperty("brakesApplied");
-                    if (brakesProperty != null && brakesProperty.CanWrite)
-                    {
-                        brakesProperty.SetValue(activeVehicle, true);
-                    }
-
-                    // Fully stop the vehicle
-                    StopVehicle(activeVehicle);
-                }
-                catch (Exception ex)
-                {
-                    // Log error but continue
-                    Core.Instance.LoggerInstance.Error($"Failed to block vehicle input: {ex.Message}");
-                }
-            }
-
-            // Only attempt to disable skateboard input if we found a skateboard
-            if (activeSkateboard != null && skateboardComponentsFound)
-            {
-                activeSkateboard.enabled = false;
-
-                // Additional approach: Disable skateboard camera if it exists
-                if (skateboardCameraComponent != null)
-                {
-                    skateboardCameraComponent.enabled = false;
-                }
-            }
+            vehicleSkateboardController.DisableInput();
         }
 
         /// <summary>
@@ -704,48 +383,7 @@ namespace CineCam.Managers
         /// </summary>
         private void RestoreVehicleSkateboardInput()
         {
-            // Only attempt to restore vehicle input if we found and disabled a vehicle
-            if (activeVehicle != null && vehicleComponentsFound)
-            {
-                // Use reflection to access the property (don't try direct access)
-                PropertyInfo driverProperty = typeof(LandVehicle).GetProperty("localPlayerIsDriver",
-                    BindingFlags.Instance |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Public);
-
-                PropertyInfo isInVehicleProperty = typeof(LandVehicle).GetProperty("localPlayerIsInVehicle",
-                    BindingFlags.Instance |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Public);
-
-                if (driverProperty != null && isInVehicleProperty != null)
-                {
-                    try
-                    {
-                        // Set via property's SetMethod directly
-                        var setMethod = driverProperty.GetSetMethod(true);
-                        var setMethod2 = isInVehicleProperty.GetSetMethod(true);
-                        if (setMethod != null)
-                        {
-                            setMethod.Invoke(activeVehicle, new object[] { originalVehicleDriverState });
-                        }
-                        if (setMethod2 != null)
-                        {
-                            setMethod2.Invoke(activeVehicle, new object[] { originalVehicleDriverState });
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Core.Instance.LoggerInstance.Error($"Error setting property: {ex.Message}");
-                    }
-                }
-            }
-
-            // Only attempt to restore skateboard input if we found and disabled a skateboard
-            if (activeSkateboard != null && skateboardComponentsFound)
-            {
-                activeSkateboard.enabled = originalSkateboardCanMove;
-            }
+            vehicleSkateboardController.RestoreInput();
         }
 
         /// <summary>
@@ -753,16 +391,7 @@ namespace CineCam.Managers
         /// </summary>
         private void DisableVehicleHUD()
         {
-            // Hide vehicle HUD if it exists
-            if (vehicleCanvas != null)
-            {
-                vehicleCanvas.SetActive(false);
-            }
-
-            if (vehicleHUD != null)
-            {
-                vehicleHUD.SetActive(false);
-            }
+            vehicleSkateboardController.DisableHud();
         }
 
         /// <summary>
@@ -770,16 +399,12 @@ namespace CineCam.Managers
         /// </summary>
         private void RestoreVehicleHUD()
         {
-            // Only restore if we have valid references
-            if (vehicleCanvas != null)
-            {
-                vehicleCanvas.SetActive(true);
-            }
+            vehicleSkateboardController.RestoreHud();
+        }
 
-            if (vehicleHUD != null)
-            {
-                vehicleHUD.SetActive(true);
-            }
+        private void StopActiveVehicle()
+        {
+            vehicleSkateboardController.StopActiveVehicle();
         }
 
         /// <summary>
@@ -794,7 +419,7 @@ namespace CineCam.Managers
 
                 // Store current camera mode and FOV before entering free cam mode
                 originalCameraMode = playerCamera.CameraMode;
-                initialFov = playerCamera.Camera.fieldOfView;
+                motionController.CaptureInitialFov();
 
                 // Disable vehicle/skateboard camera components
                 DisableCameraComponents();
@@ -806,18 +431,15 @@ namespace CineCam.Managers
                 DisableVehicleHUD();
 
                 // Stop vehicle completely when entering cinematic camera mode
-                if (activeVehicle != null)
+                if (vehicleSkateboardController.HasActiveVehicle)
                 {
-                    StopVehicle(activeVehicle);
+                    StopActiveVehicle();
                 }
 
                 // Special handling for vehicle and skateboard modes
                 if (originalCameraMode == PlayerCamera.ECameraMode.Vehicle ||
                     originalCameraMode == PlayerCamera.ECameraMode.Skateboard)
                 {
-                    // Ensure we don't break the vehicle/skateboard camera setup
-                    playerCamera.blockNextStopTransformOverride = true;
-
                     // Store the current position/rotation before enabling freecam
                     // This helps maintain the vehicle/skateboard camera position
                     lockedCameraPosition = playerCamera.transform.position;
@@ -825,7 +447,7 @@ namespace CineCam.Managers
                 }
 
                 // Disable NPC eye movement when free cam is enabled
-                DisableNpcEyeMovement();
+                npcEyeMovementController.Disable();
 
                 playerCamera.SetFreeCam(enable);
 
@@ -837,15 +459,15 @@ namespace CineCam.Managers
                     playerCamera.transform.rotation = lockedCameraRotation;
                 }
 
-                if (showPlayer)
+                if (Player.Local != null && showPlayer)
                 {
                     Player.Local.SetVisibleToLocalPlayer(true);
                 }
-                else
+                else if (Player.Local != null)
                 {
                     Player.Local.SetVisibleToLocalPlayer(false);
                 }
-                Singleton<HUD>.Instance.canvas.enabled = false;
+                SetHudCanvasEnabled(false);
             }
             else
             {
@@ -864,34 +486,34 @@ namespace CineCam.Managers
                 RestoreVehicleHUD();
 
                 // Restore original FOV when exiting free cam mode
-                SetFOV(initialFov);
+                ResetFOV();
 
                 // Re-enable NPC eye movement when free cam is disabled
-                RestoreNpcEyeMovement();
+                npcEyeMovementController.Restore();
 
-                Player.Local.SetVisibleToLocalPlayer(false);
-                Singleton<HUD>.Instance.canvas.enabled = true;
+                if (Player.Local != null)
+                {
+                    Player.Local.SetVisibleToLocalPlayer(false);
+                }
+                SetHudCanvasEnabled(true);
 
                 // Special case for skateboard/vehicle to ensure everything still works
-                if (originalCameraMode == PlayerCamera.ECameraMode.Skateboard && Player.Local.IsSkating)
+                if (Player.Local != null && originalCameraMode == PlayerCamera.ECameraMode.Skateboard && Player.Local.IsSkating)
                 {
                     // Make sure player visibility is correct for skateboard
                     Player.Local.SetVisibleToLocalPlayer(true);
                 }
-                else if (originalCameraMode == PlayerCamera.ECameraMode.Vehicle && Player.Local.CurrentVehicle != null)
+                else if (Player.Local != null && originalCameraMode == PlayerCamera.ECameraMode.Vehicle && Player.Local.CurrentVehicle != null)
                 {
                     // Make sure vehicle camera settings are restored
                     Player.Local.SetVisibleToLocalPlayer(false);
                 }
 
                 // Reset state tracking variables
-                vehicleComponentsFound = false;
-                skateboardComponentsFound = false;
-                activeVehicle = null;
-                activeSkateboard = null;
-                vehicleCameraComponent = null;
-                skateboardCameraComponent = null;
+                vehicleSkateboardController.Clear();
             }
+
+            ReconcilePlayerInputState();
         }
 
         /// <summary>
@@ -914,7 +536,10 @@ namespace CineCam.Managers
                 // Make sure player is visible if we're in free cam (don't toggle free cam)
                 if (playerCamera.FreeCamEnabled)
                 {
-                    Player.Local.SetVisibleToLocalPlayer(true);
+                    if (Player.Local != null)
+                    {
+                        Player.Local.SetVisibleToLocalPlayer(true);
+                    }
 
                     // Set freeCamSpeed to 0 to prevent camera movement
                     playerCamera.FreeCamSpeed = 0f;
@@ -927,6 +552,8 @@ namespace CineCam.Managers
                 // Use the preference value when unlocking
                 playerCamera.FreeCamSpeed = Core.CameraMovementSpeed.Value;
             }
+
+            ReconcilePlayerInputState();
         }
 
         /// <summary>
@@ -940,7 +567,7 @@ namespace CineCam.Managers
                 BindingFlags.Public);
 
             // Store current FOV before toggling modes
-            float currentFOV = playerCamera.Camera.fieldOfView;
+            float currentFOV = CurrentFOV;
 
             playerControlMode = !playerControlMode;
 
@@ -975,7 +602,7 @@ namespace CineCam.Managers
                     }
 
                     // Allow player movement while keeping camera fixed
-                    PlayerSingleton<PlayerMovement>.Instance.canMove = true;
+                    ScheduleOneRuntimeAdapter.SetPlayerCanMove(true);
 
                     // Make sure the camera stays in position
                     playerCamera.transform.position = lockedCameraPosition;
@@ -989,13 +616,13 @@ namespace CineCam.Managers
                     }
 
                     // Hide HUD in cinematic mode
-                    Singleton<HUD>.Instance.canvas.enabled = false;
+                    SetHudCanvasEnabled(false);
 
                     // When enabling player control mode for a vehicle, make sure it's at a complete stop initially
-                    if (originalCameraMode == PlayerCamera.ECameraMode.Vehicle && activeVehicle != null)
+                    if (originalCameraMode == PlayerCamera.ECameraMode.Vehicle && vehicleSkateboardController.HasActiveVehicle)
                     {
                         // Reset vehicle speed and physics state initially
-                        StopVehicle(activeVehicle);
+                        StopActiveVehicle();
                     }
                 }
                 else
@@ -1015,19 +642,22 @@ namespace CineCam.Managers
                         playerCamera.FreeCamSpeed = 0f;
                     }
 
-                    PlayerSingleton<PlayerMovement>.Instance.canMove = true;
+                    ScheduleOneRuntimeAdapter.SetPlayerCanMove(true);
                     playerCamera.transform.position = lockedCameraPosition;
                     playerCamera.transform.rotation = lockedCameraRotation;
                     playerCamera.SetCanLook(true);
                     if (freeCamEnabled != null) freeCamEnabled.SetValue(playerCamera, false);
-                    Player.Local.SetVisibleToLocalPlayer(true);
-                    Singleton<HUD>.Instance.canvas.enabled = false;
+                    if (Player.Local != null)
+                    {
+                        Player.Local.SetVisibleToLocalPlayer(true);
+                    }
+                    SetHudCanvasEnabled(false);
                 }
             }
             else
             {
                 // When disabling player control mode
-                PlayerSingleton<PlayerMovement>.Instance.canMove = false;
+                ScheduleOneRuntimeAdapter.SetPlayerCanMove(false);
 
                 // Different handling for vehicle/skateboard modes
                 if (originalCameraMode == PlayerCamera.ECameraMode.Vehicle ||
@@ -1056,9 +686,9 @@ namespace CineCam.Managers
                 }
 
                 // Disable camera follow mode when exiting player control
-                if (currentFollowMode != CameraFollowMode.None)
+                if (IsCameraFollowModeActive)
                 {
-                    currentFollowMode = CameraFollowMode.None;
+                    followController.Disable();
                 }
 
                 // Ensure we're at the locked position
@@ -1069,7 +699,10 @@ namespace CineCam.Managers
                 SetFOV(currentFOV);
 
                 // Keep player model visible
-                Player.Local.SetVisibleToLocalPlayer(true);
+                if (Player.Local != null)
+                {
+                    Player.Local.SetVisibleToLocalPlayer(true);
+                }
 
                 // Keep free cam enabled but allow movement again
                 if (playerCamera.FreeCamEnabled)
@@ -1078,111 +711,78 @@ namespace CineCam.Managers
                 }
 
                 // Hide HUD in cinematic mode
-                Singleton<HUD>.Instance.canvas.enabled = false;
+                SetHudCanvasEnabled(false);
                 cameraLocked = false;
             }
+
+            ReconcilePlayerInputState();
         }
 
-        /// <summary>
-        /// Disables all NPC eye movement by finding and disabling all AvatarLookController instances
-        /// </summary>
-        private void DisableNpcEyeMovement()
+        public void ReconcilePlayerInputState()
         {
-            // Check if the feature is enabled in preferences
-            if (!Core.DisableNPCEyeMovement.Value)
+            if (playerCamera == null)
             {
                 return;
             }
 
-            if (avatarLookControllersDisabled)
-                return;
-
-            // Find all AvatarLookController instances in the scene
-            AvatarLookController[] controllers = UnityEngine.Object.FindObjectsOfType<AvatarLookController>();
-
-            if (controllers.Length == 0)
+            if (playerControlMode)
             {
-                return;
-            }
+                ScheduleOneRuntimeAdapter.SetPlayerCanMove(true);
+                ScheduleOneRuntimeAdapter.SetPlayerCanJump(true);
 
-            // Store their current state and disable them
-            avatarLookControllers.Clear();
-            foreach (AvatarLookController controller in controllers)
-            {
-                DisableAvatarLookController(controller);
-            }
+                bool canLook = originalCameraMode != PlayerCamera.ECameraMode.Vehicle &&
+                               originalCameraMode != PlayerCamera.ECameraMode.Skateboard;
+                playerCamera.SetCanLook(canLook);
 
-            avatarLookControllersDisabled = true;
-            lastNpcCheckTime = Time.time;
-        }
-
-        /// <summary>
-        /// Disables a single AvatarLookController and stores its state
-        /// </summary>
-        private void DisableAvatarLookController(AvatarLookController controller)
-        {
-            if (controller != null && !avatarLookControllers.ContainsKey(controller))
-            {
-                // Store the current AutoLookAtPlayer state
-                avatarLookControllers[controller] = controller.AutoLookAtPlayer;
-
-                // Disable looking at the player
-                controller.AutoLookAtPlayer = false;
-
-                // If the controller has an Aim component, disable it too
-                if (controller.Aim != null)
+                if (playerCamera.FreeCamEnabled)
                 {
-                    controller.Aim.enabled = false;
+                    playerCamera.FreeCamSpeed = 0f;
+                }
+
+                return;
+            }
+
+            if (cameraLocked)
+            {
+                ScheduleOneRuntimeAdapter.SetPlayerCanMove(false);
+                ScheduleOneRuntimeAdapter.SetPlayerCanJump(false);
+                playerCamera.SetCanLook(false);
+
+                if (playerCamera.FreeCamEnabled)
+                {
+                    playerCamera.FreeCamSpeed = 0f;
+                }
+
+                return;
+            }
+
+            if (playerCamera.FreeCamEnabled)
+            {
+                ScheduleOneRuntimeAdapter.SetPlayerCanMove(false);
+                ScheduleOneRuntimeAdapter.SetPlayerCanJump(false);
+                playerCamera.SetCanLook(false);
+                playerCamera.FreeCamSpeed = Core.CameraMovementSpeed.Value;
+                return;
+            }
+
+            ScheduleOneRuntimeAdapter.SetPlayerCanMove(true);
+            ScheduleOneRuntimeAdapter.SetPlayerCanJump(true);
+            playerCamera.SetCanLook(true);
+        }
+
+        private static void SetHudCanvasEnabled(bool enabled)
+        {
+            try
+            {
+                if (Singleton<HUD>.InstanceExists && Singleton<HUD>.Instance?.canvas != null)
+                {
+                    Singleton<HUD>.Instance.canvas.enabled = enabled;
                 }
             }
-        }
-
-        /// <summary>
-        /// Checks for newly loaded NPCs and disables their eye movement
-        /// </summary>
-        private void CheckForNewNpcs()
-        {
-            if (!avatarLookControllersDisabled || !Core.DisableNPCEyeMovement.Value)
-                return;
-
-            // Find all current AvatarLookController instances
-            AvatarLookController[] currentControllers = UnityEngine.Object.FindObjectsOfType<AvatarLookController>();
-            int newControllersFound = 0;
-
-            // Check for new controllers that we haven't processed yet
-            foreach (AvatarLookController controller in currentControllers)
+            catch (System.Exception ex)
             {
-                if (controller != null && !avatarLookControllers.ContainsKey(controller))
-                {
-                    DisableAvatarLookController(controller);
-                    newControllersFound++;
-                }
+                Core.Instance?.LoggerInstance.Warning($"Failed to set HUD canvas state: {ex.Message}");
             }
-        }
-
-        /// <summary>
-        /// Restores all NPC eye movement by re-enabling all AvatarLookController instances
-        /// </summary>
-        private void RestoreNpcEyeMovement()
-        {
-            if (!avatarLookControllersDisabled || avatarLookControllers.Count == 0)
-                return;
-
-            // Restore the state of each controller
-            foreach (KeyValuePair<AvatarLookController, bool> kvp in avatarLookControllers)
-            {
-                AvatarLookController controller = kvp.Key;
-                bool originalState = kvp.Value;
-
-                if (controller != null)
-                {
-                    // Restore original AutoLookAtPlayer state
-                    controller.AutoLookAtPlayer = originalState;
-                }
-            }
-
-            avatarLookControllers.Clear();
-            avatarLookControllersDisabled = false;
         }
 
         /// <summary>
@@ -1190,11 +790,7 @@ namespace CineCam.Managers
         /// </summary>
         public void MoveCamera(Vector3 direction)
         {
-            if (playerCamera.FreeCamEnabled && !cameraLocked && !playerControlMode)
-            {
-                float moveSpeed = Core.CameraMovementSpeed.Value * Time.deltaTime;
-                playerCamera.transform.position += direction * moveSpeed;
-            }
+            motionController.Move(direction);
         }
 
         /// <summary>
@@ -1202,11 +798,7 @@ namespace CineCam.Managers
         /// </summary>
         public void SetFOV(float newFOV)
         {
-            if (newFOV < MIN_FOV)
-                newFOV = MIN_FOV;
-
-            playerCamera.OverrideFOV(newFOV, 0.1f);
-            Core.DefaultFov.Value = newFOV;
+            motionController.SetFov(newFOV);
         }
 
         /// <summary>
@@ -1214,7 +806,7 @@ namespace CineCam.Managers
         /// </summary>
         public void ResetFOV()
         {
-            SetFOV(initialFov);
+            motionController.ResetFov();
         }
 
         /// <summary>
@@ -1222,18 +814,7 @@ namespace CineCam.Managers
         /// </summary>
         public void ZoomCamera(float zoomAmount)
         {
-            // Only allow zooming in free cam mode or when camera is locked
-            if (!playerCamera.FreeCamEnabled && !cameraLocked)
-                return;
-
-            float newFOV = playerCamera.Camera.fieldOfView;
-            // Apply zoom directly
-            newFOV -= zoomAmount;
-
-            if (newFOV < MIN_FOV)
-                newFOV = MIN_FOV;
-
-            SetFOV(newFOV);
+            motionController.Zoom(zoomAmount);
         }
 
         /// <summary>
@@ -1241,10 +822,7 @@ namespace CineCam.Managers
         /// </summary>
         public void SetFreeCamSpeed(float speed)
         {
-            if (playerCamera != null && IsFreeCamEnabled && !cameraLocked)
-            {
-                playerCamera.FreeCamSpeed = speed;
-            }
+            motionController.SetFreeCamSpeed(speed);
         }
 
         /// <summary>
@@ -1252,116 +830,7 @@ namespace CineCam.Managers
         /// </summary>
         public void SetCameraFollowMode(CameraFollowMode mode)
         {
-            // Only allow setting follow mode when player movement is enabled (except for turning off)
-            if (mode != CameraFollowMode.None && !playerControlMode)
-            {
-                Core.Instance.LoggerInstance.Msg("Camera follow mode requires player control mode (F6) to be active.");
-                return;
-            }
-
-            // Check for null player before enabling follow mode
-            if (mode != CameraFollowMode.None && (Player.Local == null || Player.Local.transform == null))
-            {
-                Core.Instance.LoggerInstance.Warning("Cannot enable camera follow mode: Player reference is null.");
-                return;
-            }
-
-            // Check camera references
-            if (mode != CameraFollowMode.None && (playerCamera == null || playerCamera.transform == null))
-            {
-                Core.Instance.LoggerInstance.Warning("Cannot enable camera follow mode: Camera reference is null.");
-                return;
-            }
-
-            CameraFollowMode previousMode = currentFollowMode;
-            currentFollowMode = mode;
-
-            // Determine the target to follow
-            Transform targetTransform = null;
-            if (mode != CameraFollowMode.None)
-            {
-                if (Player.Local.CurrentVehicle != null)
-                {
-                    targetTransform = Player.Local.CurrentVehicle.transform;
-                }
-                else
-                {
-                    targetTransform = Player.Local.transform;
-                }
-                followTarget = targetTransform;
-            }
-            else
-            {
-                followTarget = null;
-            }
-
-            // Handle position following setup
-            if ((mode & CameraFollowMode.Position) == CameraFollowMode.Position && 
-                (previousMode & CameraFollowMode.Position) != CameraFollowMode.Position)
-            {
-                // Enabling position following
-                if (targetTransform != null)
-                {
-                    // Calculate offset in the target's local space for more robust following
-                    Vector3 worldOffset = playerCamera.transform.position - targetTransform.position;
-                    
-                    try
-                    {
-                        // Convert world offset to local space
-                        localPositionOffset = targetTransform.InverseTransformPoint(playerCamera.transform.position);
-                        worldPositionOffset = worldOffset; // Keep as fallback
-                        useLocalSpaceOffset = true;
-                        
-                        Core.Instance.LoggerInstance.Msg("Camera follow mode: Position following enabled (local space)");
-                    }
-                    catch (Exception)
-                    {
-                        // Fallback to world space if local space calculation fails
-                        localPositionOffset = Vector3.zero;
-                        worldPositionOffset = worldOffset;
-                        useLocalSpaceOffset = false;
-                        
-                        Core.Instance.LoggerInstance.Msg("Camera follow mode: Position following enabled (world space fallback)");
-                    }
-                }
-            }
-            else if ((mode & CameraFollowMode.Position) != CameraFollowMode.Position && 
-                     (previousMode & CameraFollowMode.Position) == CameraFollowMode.Position)
-            {
-                // Disabling position following
-                Core.Instance.LoggerInstance.Msg("Camera follow mode: Position following disabled");
-            }
-
-            // Handle rotation following setup
-            if ((mode & CameraFollowMode.Rotation) == CameraFollowMode.Rotation && 
-                (previousMode & CameraFollowMode.Rotation) != CameraFollowMode.Rotation)
-            {
-                // Enabling rotation following
-                lockedCameraPosition = playerCamera.transform.position;
-                lockedCameraRotation = playerCamera.transform.rotation;
-                Core.Instance.LoggerInstance.Msg("Camera follow mode: Rotation following enabled");
-            }
-            else if ((mode & CameraFollowMode.Rotation) != CameraFollowMode.Rotation && 
-                     (previousMode & CameraFollowMode.Rotation) == CameraFollowMode.Rotation)
-            {
-                // Disabling rotation following
-                if (playerControlMode && cameraLocked && (mode & CameraFollowMode.Position) != CameraFollowMode.Position)
-                {
-                    // Restore locked rotation if not using position following
-                    playerCamera.transform.rotation = lockedCameraRotation;
-                }
-                Core.Instance.LoggerInstance.Msg("Camera follow mode: Rotation following disabled");
-            }
-
-            // Overall mode status
-            if (mode == CameraFollowMode.None)
-            {
-                Core.Instance.LoggerInstance.Msg("Camera follow mode: Disabled");
-            }
-            else if (mode == (CameraFollowMode.Position | CameraFollowMode.Rotation))
-            {
-                Core.Instance.LoggerInstance.Msg("Camera follow mode: Position and Rotation following enabled");
-            }
+            followController.SetMode(mode);
         }
 
         /// <summary>
@@ -1369,71 +838,7 @@ namespace CineCam.Managers
         /// </summary>
         public void ToggleCameraFollow()
         {
-            // Get preference settings for which modes are enabled
-            bool positionEnabled = cameraFollowPositionEnabled;
-            bool rotationEnabled = cameraFollowRotationEnabled;
-            
-            // If neither is enabled in preferences, default to both
-            if (!positionEnabled && !rotationEnabled)
-            {
-                positionEnabled = true;
-                rotationEnabled = true;
-            }
-            
-            CameraFollowMode nextMode = CameraFollowMode.None;
-            
-            if (currentFollowMode == CameraFollowMode.None)
-            {
-                // Starting from none - enable first available mode
-                if (positionEnabled && rotationEnabled)
-                {
-                    nextMode = CameraFollowMode.Position; // Start with position only
-                }
-                else if (positionEnabled)
-                {
-                    nextMode = CameraFollowMode.Position;
-                }
-                else if (rotationEnabled)
-                {
-                    nextMode = CameraFollowMode.Rotation;
-                }
-            }
-            else if (currentFollowMode == CameraFollowMode.Position)
-            {
-                // From position only
-                if (rotationEnabled)
-                {
-                    nextMode = CameraFollowMode.Rotation; // Go to rotation only
-                }
-                else
-                {
-                    nextMode = CameraFollowMode.None; // No rotation available, go to none
-                }
-            }
-            else if (currentFollowMode == CameraFollowMode.Rotation)
-            {
-                // From rotation only
-                if (positionEnabled && rotationEnabled)
-                {
-                    nextMode = CameraFollowMode.Position | CameraFollowMode.Rotation; // Go to both
-                }
-                else
-                {
-                    nextMode = CameraFollowMode.None; // Go to none
-                }
-            }
-            else if (currentFollowMode == (CameraFollowMode.Position | CameraFollowMode.Rotation))
-            {
-                // From both modes - go to none
-                nextMode = CameraFollowMode.None;
-            }
-            else
-            {
-                // Fallback for any other combination
-                nextMode = CameraFollowMode.None;
-            }
-            
-            SetCameraFollowMode(nextMode);
+            followController.Toggle();
         }
 
         /// <summary>
@@ -1442,14 +847,14 @@ namespace CineCam.Managers
         public void HandleEscapeInput()
         {
             // If in a sequence, stop it
-            if (inSequence)
+            if (InSequence)
             {
-                StopCameraSequence();
+                shotPlaybackController.StopSequence();
                 return;
             }
 
             // If camera follow mode is enabled, disable it first
-            if (currentFollowMode != CameraFollowMode.None)
+            if (IsCameraFollowModeActive)
             {
                 ToggleCameraFollow();
                 return;
@@ -1481,14 +886,7 @@ namespace CineCam.Managers
         /// </summary>
         public void SaveShotWithName(string name)
         {
-            CameraShot shot = new CameraShot(
-                name,
-                playerCamera.transform.position,
-                playerCamera.transform.rotation,
-                playerCamera.Camera.fieldOfView
-            );
-
-            CameraShotManager.SaveShot(shot);
+            shotPlaybackController.SaveShot(name);
             Core.Instance.LoggerInstance.Msg($"Saved camera shot: {name}");
         }
 
@@ -1498,23 +896,7 @@ namespace CineCam.Managers
         /// </summary>
         public void SaveShotWithNameAndOptionalScreenshot(string name, string screenshotPath)
         {
-            if (playerCamera == null || playerCamera.transform == null || playerCamera.Camera == null)
-            {
-                Core.Instance.LoggerInstance.Error("Cannot save shot, player camera references are not valid.");
-                return;
-            }
-
-            CameraShot shot = new CameraShot(
-                name,
-                playerCamera.transform.position,
-                playerCamera.transform.rotation,
-                playerCamera.Camera.fieldOfView,
-                screenshotPath // Pass the screenshot path to the model
-            );
-
-            CameraShotManager.SaveShot(shot);
-            // CameraShotManager already logs the save, so an additional log here might be redundant unless more specific info is needed.
-            // Core.Instance.LoggerInstance.Msg($"Saved camera shot: {name} with Screenshot: {(screenshotPath ?? "N/A")}"); 
+            shotPlaybackController.SaveShot(name, screenshotPath);
         }
 
         /// <summary>
@@ -1522,16 +904,7 @@ namespace CineCam.Managers
         /// </summary>
         public void QuickSaveCameraShot()
         {
-            string shotName = "QuickShot";
-            CameraShot shot = new CameraShot(
-                shotName,
-                playerCamera.transform.position,
-                playerCamera.transform.rotation,
-                playerCamera.Camera.fieldOfView
-            );
-
-            CameraShotManager.SaveShot(shot);
-            Core.Instance.LoggerInstance.Msg("Quick saved camera position");
+            shotPlaybackController.QuickSave();
         }
 
         /// <summary>
@@ -1539,35 +912,7 @@ namespace CineCam.Managers
         /// </summary>
         public void LoadShot(CameraShot shot)
         {
-            if (shot != null)
-            {
-                ApplyCameraShot(shot);
-                Core.Instance.LoggerInstance.Msg($"Loaded camera shot: {shot.Name}");
-            }
-        }
-
-        /// <summary>
-        /// Apply a camera shot to the camera
-        /// </summary>
-        private void ApplyCameraShot(CameraShot shot)
-        {
-            // Make sure we're in free cam mode
-            if (!playerCamera.FreeCamEnabled)
-            {
-                SetCineCamFreeCam(true);
-            }
-
-            // Apply the shot
-            playerCamera.transform.position = shot.Position.ToVector3();
-            playerCamera.transform.rotation = shot.Rotation.ToQuaternion();
-            playerCamera.OverrideFOV(shot.FieldOfView, 0.1f);
-
-            // Update locked position if we're currently locked
-            if (cameraLocked)
-            {
-                lockedCameraPosition = shot.Position.ToVector3();
-                lockedCameraRotation = shot.Rotation.ToQuaternion();
-            }
+            shotPlaybackController.LoadShot(shot);
         }
 
         /// <summary>
@@ -1575,140 +920,153 @@ namespace CineCam.Managers
         /// </summary>
         public void ToggleCameraSequence()
         {
-            if (inSequence)
-            {
-                StopCameraSequence();
-            }
-            else
-            {
-                StartCameraSequence();
-            }
+            shotPlaybackController.ToggleSequence();
         }
 
-        /// <summary>
-        /// Start playing a camera sequence
-        /// </summary>
-        private void StartCameraSequence()
+        public CineTimelineDocument LoadAllSavedShotsAsTimeline(string timelineName = "Imported Saved Shots")
         {
-            List<CameraShot> shots = CameraShotManager.GetAllShots();
-
-            if (shots.Count == 0)
-            {
-                Core.Instance.LoggerInstance.Msg("No camera shots available for sequence");
-                return;
-            }
-
-            shotSequence = shots.OrderBy(s => s.Name).ToList();
-            currentShotIndex = 0;
-            inSequence = true;
-            sequenceCoroutine = MelonCoroutines.Start(PlayCameraSequence());
-            Core.Instance.LoggerInstance.Msg($"Started camera sequence with {shotSequence.Count} shots");
+            return shotPlaybackController.LoadAllSavedShotsAsTimeline(timelineName);
         }
 
-        /// <summary>
-        /// Stop the current camera sequence
-        /// </summary>
-        private void StopCameraSequence()
+        public bool PlayAllSavedShotsAsTimeline()
         {
-            if (!inSequence)
-                return;
-
-            inSequence = false;
-
-            if (sequenceCoroutine != null)
-            {
-                MelonCoroutines.Stop(sequenceCoroutine);
-                sequenceCoroutine = null;
-            }
-
-            Core.Instance.LoggerInstance.Msg("Stopped camera sequence");
+            return shotPlaybackController.PlayAllSavedShotsAsTimeline();
         }
 
-        /// <summary>
-        /// Coroutine for playing a camera sequence
-        /// </summary>
-        private IEnumerator PlayCameraSequence()
+        public void LoadTimelineDocument(CineTimelineDocument document)
         {
-            if (!playerCamera.FreeCamEnabled)
-            {
-                SetCineCamFreeCam(true);
-            }
-
-            bool wasLocked = cameraLocked;
-            float originalFreeCamSpeed = playerCamera.FreeCamSpeed;
-
-            if (!cameraLocked)
-            {
-                cameraLocked = true;
-            }
-
-            playerCamera.FreeCamSpeed = 0f;
-            float transitionDuration = 3.0f;
-
-            while (inSequence)
-            {
-                CameraShot currentShot = shotSequence[currentShotIndex];
-                int nextIndex = (currentShotIndex + 1) % shotSequence.Count;
-                CameraShot nextShot = shotSequence[nextIndex];
-
-                yield return MelonCoroutines.Start(TransitionToShot(currentShot, nextShot, transitionDuration));
-                currentShotIndex = nextIndex;
-                yield return new WaitForSeconds(1.0f);
-            }
-
-            if (!wasLocked)
-            {
-                cameraLocked = false;
-                playerCamera.FreeCamSpeed = originalFreeCamSpeed;
-            }
-            else
-            {
-                playerCamera.FreeCamSpeed = 0f;
-            }
+            shotPlaybackController.LoadDocument(document);
         }
 
-        /// <summary>
-        /// Smoothly transition between two camera shots
-        /// </summary>
-        private IEnumerator TransitionToShot(CameraShot fromShot, CameraShot toShot, float duration)
+        public CineTimelineDocument CreateNewTimeline(string name = "Untitled")
         {
-            Vector3 startPos = fromShot.Position.ToVector3();
-            Quaternion startRot = fromShot.Rotation.ToQuaternion();
-            float startFov = fromShot.FieldOfView;
+            return shotPlaybackController.CreateNewTimeline(name);
+        }
 
-            Vector3 endPos = toShot.Position.ToVector3();
-            Quaternion endRot = toShot.Rotation.ToQuaternion();
-            float endFov = toShot.FieldOfView;
+        public CineTimelineDocument LoadSavedTimeline(string name)
+        {
+            return shotPlaybackController.LoadSavedTimeline(name);
+        }
 
-            float elapsed = 0;
-
-            while (elapsed < duration && inSequence)
+        public IReadOnlyList<string> ListSavedTimelineNames()
+        {
+            IReadOnlyList<CineTimelineDocument> documents = shotPlaybackController.ListSavedTimelines();
+            var names = new List<string>();
+            foreach (CineTimelineDocument document in documents)
             {
-                float t = elapsed / duration;
-
-                // Use smooth step for easing
-                float smoothT = Mathf.SmoothStep(0, 1, t);
-
-                // Interpolate position, rotation, and FOV
-                playerCamera.transform.position = Vector3.Lerp(startPos, endPos, smoothT);
-                playerCamera.transform.rotation = Quaternion.Slerp(startRot, endRot, smoothT);
-                playerCamera.OverrideFOV(Mathf.Lerp(startFov, endFov, smoothT), 0.1f);
-
-                elapsed += Time.deltaTime;
-                yield return null;
+                if (!string.IsNullOrWhiteSpace(document.Name))
+                {
+                    names.Add(document.Name);
+                }
             }
 
-            // Make sure we end exactly at the target
-            if (inSequence)
-            {
-                playerCamera.transform.position = endPos;
-                playerCamera.transform.rotation = endRot;
-                playerCamera.OverrideFOV(endFov, 0.1f);
+            return names;
+        }
 
-                // Update locked position
-                lockedCameraPosition = endPos;
-                lockedCameraRotation = endRot;
-            }
+        public void SaveCurrentTimeline()
+        {
+            shotPlaybackController.SaveCurrentTimeline();
+        }
+
+        public void RenameCurrentTimeline(string name)
+        {
+            shotPlaybackController.RenameCurrentTimeline(name);
+        }
+
+        public void PlayTimeline()
+        {
+            shotPlaybackController.Play();
+        }
+
+        public void PauseTimeline()
+        {
+            shotPlaybackController.Pause();
+        }
+
+        public void StopTimeline()
+        {
+            shotPlaybackController.Stop();
+        }
+
+        public void ScrubTimelineTo(float time)
+        {
+            shotPlaybackController.ScrubTo(time);
+        }
+
+        public void StepTimelineFrame(int direction)
+        {
+            shotPlaybackController.StepFrame(direction);
+        }
+
+        public void SetTimelineLoop(bool enabled)
+        {
+            shotPlaybackController.SetLoop(enabled);
+        }
+
+        public void SetTimelinePlaybackSpeed(float speed)
+        {
+            shotPlaybackController.SetPlaybackSpeed(speed);
+        }
+
+        public CameraKeyframe CaptureTimelineKeyframe(float? time = null)
+        {
+            return shotPlaybackController.CaptureCameraKeyframe(time);
+        }
+
+        public CameraKeyframe CaptureTimelineKeyframe(CameraOutputRole role, float? time = null)
+        {
+            return shotPlaybackController.CaptureCameraKeyframe(role, time);
+        }
+
+        public CameraKeyframe AddShotToTimeline(CameraShot shot, float? time = null)
+        {
+            return shotPlaybackController.AddShotToTimeline(shot, time);
+        }
+
+        public DollyPathPoint CaptureDollyPoint(float? time = null)
+        {
+            return shotPlaybackController.CaptureDollyPoint(time);
+        }
+
+        public DollyPathPoint AddShotToDollyPath(CameraShot shot, float? time = null)
+        {
+            return shotPlaybackController.AddShotToDollyPath(shot, time);
+        }
+
+        public void SetDollyPathMode(DollyPathMode mode)
+        {
+            shotPlaybackController.SetDollyPathMode(mode);
+        }
+
+        public void SetActiveCameraOutputRole(CameraOutputRole role)
+        {
+            shotPlaybackController.SetActiveOutputRole(role);
+            cameraRigManager.SetOnlyActive(role);
+        }
+
+        public bool DeleteNearestTimelineMarker(out TimelineMarkerSnapshot removedMarker)
+        {
+            return shotPlaybackController.DeleteNearestTimelineMarker(out removedMarker);
+        }
+
+        public bool AttachCurrentCameraToLocalPlayer()
+        {
+            return shotPlaybackController.AttachCurrentCameraToLocalPlayer();
+        }
+
+        public bool AttachCurrentCameraToTransformPath(string transformPath, string displayName = null)
+        {
+            return shotPlaybackController.AttachCurrentCameraToTransformPath(transformPath, displayName);
+        }
+
+        public AnimationActionClip AddLocalPlayerAnimationAction(string clipName, float? startTime = null, float duration = 1f)
+        {
+            return shotPlaybackController.AddLocalPlayerAnimationAction(clipName, startTime, duration);
+        }
+
+        public string AssignCameraRigToDisplay(CameraOutputRole role, int displayIndex)
+        {
+            return cameraRigManager.AssignRigToDisplay(role, displayIndex);
         }
 
         /// <summary>
@@ -1716,26 +1074,7 @@ namespace CineCam.Managers
         /// </summary>
         public void SetPrecisionMode(bool enabled)
         {
-            if (isPrecisionModeActive == enabled)
-                return;
-
-            isPrecisionModeActive = enabled;
-
-            if (enabled)
-            {
-                if (normalCameraSpeed <= 0f)
-                {
-                    normalCameraSpeed = playerCamera.FreeCamSpeed > 0f
-                        ? playerCamera.FreeCamSpeed
-                        : Core.CameraMovementSpeed.Value;
-                }
-
-                playerCamera.FreeCamSpeed = normalCameraSpeed * PRECISION_MODE_MULTIPLIER;
-            }
-            else
-            {
-                playerCamera.FreeCamSpeed = normalCameraSpeed;
-            }
+            motionController.SetPrecisionMode(enabled);
         }
 
         /// <summary>
@@ -1743,42 +1082,7 @@ namespace CineCam.Managers
         /// </summary>
         public void SetFollowTarget(Transform target)
         {
-            if (target == null)
-            {
-                Core.Instance.LoggerInstance.Warning("Cannot set null follow target");
-                return;
-            }
-
-            followTarget = target;
-
-            // Recalculate offsets if position following is active
-            if ((currentFollowMode & CameraFollowMode.Position) == CameraFollowMode.Position && playerCamera?.transform != null)
-            {
-                Vector3 worldOffset = playerCamera.transform.position - target.position;
-                
-                try
-                {
-                    // Convert world offset to local space
-                    localPositionOffset = target.InverseTransformPoint(playerCamera.transform.position);
-                    worldPositionOffset = worldOffset;
-                    useLocalSpaceOffset = true;
-                    
-                    Core.Instance.LoggerInstance.Msg($"Follow target set to: {target.name} (local space offset calculated)");
-                }
-                catch (Exception)
-                {
-                    // Fallback to world space if local space calculation fails
-                    localPositionOffset = Vector3.zero;
-                    worldPositionOffset = worldOffset;
-                    useLocalSpaceOffset = false;
-                    
-                    Core.Instance.LoggerInstance.Msg($"Follow target set to: {target.name} (world space fallback)");
-                }
-            }
-            else
-            {
-                Core.Instance.LoggerInstance.Msg($"Follow target set to: {target.name}");
-            }
+            followController.SetTarget(target);
         }
 
         /// <summary>
@@ -1786,7 +1090,7 @@ namespace CineCam.Managers
         /// </summary>
         public Transform GetFollowTarget()
         {
-            return followTarget;
+            return followController.GetTarget();
         }
 
         /// <summary>
@@ -1794,22 +1098,7 @@ namespace CineCam.Managers
         /// </summary>
         public void AdjustPositionOffset(Vector3 offsetAdjustment)
         {
-            if (followTarget == null)
-            {
-                Core.Instance.LoggerInstance.Warning("No follow target set");
-                return;
-            }
-
-            if (useLocalSpaceOffset)
-            {
-                localPositionOffset += offsetAdjustment;
-                Core.Instance.LoggerInstance.Msg($"Local position offset adjusted by: {offsetAdjustment}");
-            }
-            else
-            {
-                worldPositionOffset += offsetAdjustment;
-                Core.Instance.LoggerInstance.Msg($"World position offset adjusted by: {offsetAdjustment}");
-            }
+            followController.AdjustPositionOffset(offsetAdjustment);
         }
     }
 }
